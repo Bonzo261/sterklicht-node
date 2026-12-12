@@ -1,0 +1,257 @@
+//! Het configbestand `sterklicht-node.toml`.
+//!
+//! Het bestand staat bij voorkeur op de bootpartitie van de SD-kaart
+//! (`/boot/firmware/sterklicht-node.toml`), zodat je het vanaf je pc kunt
+//! bewerken. Onbekende onderdelen (zoals `[wifi]` en `[pi_connect]`, die de
+//! eerste-start-stap gebruikt) worden hier genegeerd.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+/// Plekken waar de node zoekt, in deze volgorde.
+pub const STANDAARD_PADEN: &[&str] = &[
+    "/boot/firmware/sterklicht-node.toml",
+    "/boot/sterklicht-node.toml",
+    "/etc/sterklicht-node.toml",
+];
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Config {
+    pub node: Node,
+    pub artnet: ArtNet,
+    #[serde(rename = "uitgang")]
+    pub uitgangen: Vec<Uitgang>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            node: Node::default(),
+            artnet: ArtNet::default(),
+            uitgangen: vec![Uitgang::default()],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Node {
+    /// Naam van de node, zoals Sterklicht hem later laat zien.
+    pub naam: String,
+}
+
+impl Default for Node {
+    fn default() -> Self {
+        Self { naam: "Sterklicht node".into() }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ArtNet {
+    /// IP-adres om op te luisteren; standaard alle netwerkkaarten.
+    pub luister_ip: String,
+    /// Na zoveel seconden zonder pakketten telt een bron niet meer mee
+    /// (Art-Net schrijft 10 seconden voor).
+    pub bron_timeout_sec: f32,
+}
+
+impl Default for ArtNet {
+    fn default() -> Self {
+        Self { luister_ip: "0.0.0.0".into(), bron_timeout_sec: 10.0 }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Adapter {
+    /// uDMX (anyma) en klonen, USB-ID 16c0:05dc.
+    Udmx,
+    /// Geen hardware: schrijft af en toe in het logboek wat er uit zou gaan.
+    Test,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Merge {
+    /// Hoogste waarde per kanaal wint.
+    Htp,
+    /// Laatst ontvangen bron wint.
+    Ltp,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Failsafe {
+    /// Laatste stand blijft staan.
+    Houden,
+    /// Alles naar 0.
+    Blackout,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Uitgang {
+    pub adapter: Adapter,
+    /// USB-poort van de adapter, zoals `1-1.3` (zie `sterklicht-node adapters`).
+    /// Leeg = de eerste die gevonden wordt. Nodig zodra er twee adapters zijn.
+    pub usb_poort: String,
+    /// Universe zoals in Sterklicht: 1 = Art-Net 0:0:0.
+    pub universe: u16,
+    pub merge: Merge,
+    pub failsafe: Failsafe,
+    /// Na zoveel seconden zonder signaal gaat de failsafe in.
+    pub failsafe_na_sec: f32,
+    /// Hoe vaak per seconde de DMX naar de adapter gaat.
+    pub verversing_hz: f32,
+}
+
+impl Default for Uitgang {
+    fn default() -> Self {
+        Self {
+            adapter: Adapter::Udmx,
+            usb_poort: String::new(),
+            universe: 1,
+            merge: Merge::Htp,
+            failsafe: Failsafe::Houden,
+            failsafe_na_sec: 10.0,
+            verversing_hz: 40.0,
+        }
+    }
+}
+
+impl Uitgang {
+    /// Art-Net Port-Address (15 bits) bij deze universe.
+    pub fn port_address(&self) -> u16 {
+        self.universe.saturating_sub(1)
+    }
+}
+
+#[derive(Debug)]
+pub struct ConfigFout(pub String);
+
+impl fmt::Display for ConfigFout {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ConfigFout {}
+
+impl Config {
+    pub fn parse(tekst: &str) -> Result<Self, ConfigFout> {
+        let config: Config = toml::from_str(tekst).map_err(|e| ConfigFout(e.to_string()))?;
+        config.controleer()?;
+        Ok(config)
+    }
+
+    pub fn lees(pad: &Path) -> Result<Self, ConfigFout> {
+        let tekst = std::fs::read_to_string(pad)
+            .map_err(|e| ConfigFout(format!("{} niet te lezen: {e}", pad.display())))?;
+        Self::parse(&tekst).map_err(|e| ConfigFout(format!("fout in {}: {e}", pad.display())))
+    }
+
+    /// Zoekt het configbestand op de standaardplekken.
+    pub fn zoek() -> Option<PathBuf> {
+        STANDAARD_PADEN.iter().map(PathBuf::from).find(|p| p.is_file())
+    }
+
+    fn controleer(&self) -> Result<(), ConfigFout> {
+        if self.uitgangen.is_empty() {
+            return Err(ConfigFout("er staat geen [[uitgang]] in".into()));
+        }
+        for (i, u) in self.uitgangen.iter().enumerate() {
+            let nr = i + 1;
+            if !(1..=32768).contains(&u.universe) {
+                return Err(ConfigFout(format!("uitgang {nr}: universe moet 1 t/m 32768 zijn")));
+            }
+            if !(1.0..=44.0).contains(&u.verversing_hz) {
+                return Err(ConfigFout(format!("uitgang {nr}: verversing_hz moet 1 t/m 44 zijn")));
+            }
+            if u.failsafe_na_sec < 0.0 {
+                return Err(ConfigFout(format!("uitgang {nr}: failsafe_na_sec kan niet negatief")));
+            }
+        }
+        for (i, a) in self.uitgangen.iter().enumerate() {
+            for b in &self.uitgangen[i + 1..] {
+                if a.adapter == Adapter::Udmx
+                    && b.adapter == Adapter::Udmx
+                    && (a.usb_poort.is_empty() || a.usb_poort == b.usb_poort)
+                {
+                    return Err(ConfigFout(
+                        "bij twee uDMX-uitgangen moet elk een eigen usb_poort hebben".into(),
+                    ));
+                }
+            }
+        }
+        if self.artnet.luister_ip.parse::<std::net::Ipv4Addr>().is_err() {
+            return Err(ConfigFout(format!(
+                "luister_ip '{}' is geen IPv4-adres",
+                self.artnet.luister_ip
+            )));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leeg_bestand_geeft_standaard() {
+        let c = Config::parse("").unwrap();
+        assert_eq!(c, Config::default());
+        assert_eq!(c.uitgangen[0].port_address(), 0);
+    }
+
+    #[test]
+    fn voorbeeldbestand_klopt() {
+        let c = Config::parse(include_str!("../packaging/sterklicht-node.toml")).unwrap();
+        assert_eq!(c.uitgangen.len(), 1);
+        assert_eq!(c.uitgangen[0].universe, 1);
+    }
+
+    #[test]
+    fn twee_universes() {
+        let c = Config::parse(
+            r#"
+            [node]
+            naam = "Podium"
+            [[uitgang]]
+            usb_poort = "1-1.2"
+            universe = 1
+            [[uitgang]]
+            usb_poort = "1-1.3"
+            universe = 2
+            merge = "ltp"
+            failsafe = "blackout"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(c.node.naam, "Podium");
+        assert_eq!(c.uitgangen[1].port_address(), 1);
+        assert_eq!(c.uitgangen[1].merge, Merge::Ltp);
+        assert_eq!(c.uitgangen[1].failsafe, Failsafe::Blackout);
+    }
+
+    #[test]
+    fn twee_udmx_zonder_poort_mag_niet() {
+        let fout = Config::parse("[[uitgang]]\nuniverse = 1\n[[uitgang]]\nuniverse = 2\n");
+        assert!(fout.is_err());
+    }
+
+    #[test]
+    fn wifi_onderdeel_wordt_genegeerd() {
+        assert!(Config::parse("[wifi]\nssid = \"x\"\n").is_ok());
+    }
+
+    #[test]
+    fn foute_waarde_geeft_fout() {
+        assert!(Config::parse("[[uitgang]]\nmerge = \"gemiddeld\"\n").is_err());
+        assert!(Config::parse("[[uitgang]]\nuniverse = 0\n").is_err());
+    }
+}

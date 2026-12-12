@@ -1,0 +1,100 @@
+# Sterklicht node
+
+_Art-Net naar DMX, op een Raspberry Pi._
+
+Een kleine Art-Net-node voor [Sterklicht](https://github.com/Bonzo261/sterklicht).
+De Pi ontvangt Art-Net over het netwerk en stuurt DMX uit via een USB-DMX-adapter.
+Gemaakt voor een Raspberry Pi Zero W met een uDMX-adapter; op een grotere Pi kun je
+met twee adapters twee universes uitsturen.
+
+Universes zijn genummerd zoals in Sterklicht: universe 1 = Art-Net 0:0:0.
+
+## Wat het nu kan (fase 1)
+
+- Art-Net (ArtDmx) ontvangen op UDP-poort 6454.
+- Eén of meer uitgangen, elk met een eigen universe en USB-adapter.
+- **Merge** van twee lichttafels tegelijk: HTP (hoogste wint) of LTP (laatste wint).
+  Een derde bron wordt genegeerd, zoals Art-Net voorschrijft.
+- **Failsafe** als het signaal wegvalt: laatste stand houden of blackout.
+- Te laat aangekomen pakketten worden weggegooid; gemiste pakketten worden geteld.
+- Adapter los en weer vast? De node pakt hem binnen twee seconden weer op.
+- Instellingen in één bestand, `sterklicht-node.toml`, op de SD-kaart.
+
+Nog niet: webinterface, wifi en Pi Connect instellen vanuit het configbestand,
+gevonden worden door Sterklicht (ArtPoll). Dat komt in de volgende fases.
+
+## Hardware
+
+- Raspberry Pi Zero W (of Zero 2 W, 3, 4, 5).
+- Een **uDMX**-adapter (anyma en klonen, USB-ID `16c0:05dc`). De adapter maakt
+  zelf het DMX-signaal, dus de Pi heeft er weinig werk aan.
+- Pi Zero W: de adapter gaat via een micro-USB-OTG-verloopje in de poort met
+  **USB** (niet PWR).
+
+## Installeren
+
+1. Zet Raspberry Pi OS Lite op de SD-kaart met Raspberry Pi Imager. Vul daar wifi,
+   gebruikersnaam en SSH in. Kies voor de Zero W de **32-bit** versie.
+2. Download bij de nieuwste **Release** het `.deb`-bestand: `armhf` voor de Zero W
+   (en andere 32-bit installaties), `arm64` voor 64-bit Raspberry Pi OS.
+3. Kopieer het naar de Pi en installeer:
+
+   ```sh
+   sudo apt install ./sterklicht-node_*_armhf.deb
+   ```
+
+De installatie zet de service aan, regelt de USB-rechten en zet een voorbeeld
+`sterklicht-node.toml` op de bootpartitie (`/boot/firmware`) als die er nog niet is.
+
+## Instellen
+
+Het configbestand staat op de bootpartitie van de SD-kaart, dus je kunt het ook
+vanaf je pc bewerken. Zie [packaging/sterklicht-node.toml](packaging/sterklicht-node.toml)
+voor alle opties met uitleg. Na een wijziging:
+
+```sh
+sudo systemctl restart sterklicht-node
+```
+
+In Sterklicht: **Beheer › Netwerk instellen…**, vink **Art-Net** aan en kies
+**Naar één node** met het IP-adres van de Pi. Over wifi gaat broadcast vaak slecht;
+naar één node sturen werkt betrouwbaarder.
+
+## Handige commando's
+
+```sh
+sterklicht-node adapters            # welke uDMX-adapters zijn er, op welke USB-poort
+sudo systemctl stop sterklicht-node
+sterklicht-node test 1=255 2=128    # kanalen direct zetten, zonder lichttafel
+sudo systemctl start sterklicht-node
+journalctl -u sterklicht-node -f    # meekijken in het logboek
+```
+
+## Twee universes
+
+Sluit twee uDMX-adapters aan en kijk met `sterklicht-node adapters` op welke
+USB-poort ze zitten. Maak dan twee blokken `[[uitgang]]` met elk een eigen
+`usb_poort` en `universe`. Zo wisselen de uitgangen niet om na een herstart.
+
+## Bouwen
+
+```sh
+cargo test
+cargo clippy --all-targets -- -D warnings
+```
+
+Voor de Pi (statisch gelinkt, geen extra toolchain nodig):
+
+```sh
+rustup target add arm-unknown-linux-musleabihf
+CARGO_TARGET_ARM_UNKNOWN_LINUX_MUSLEABIHF_LINKER=rust-lld \
+  cargo build --release --target arm-unknown-linux-musleabihf
+cargo deb --no-build --target arm-unknown-linux-musleabihf
+```
+
+GitHub bouwt bij elke wijziging de `.deb`-pakketten voor `armhf` en `arm64`. Een
+versie-tag (bijv. `v0.1.0`) zet ze als release online.
+
+## Licentie
+
+GPL-3.0-or-later, net als Sterklicht.

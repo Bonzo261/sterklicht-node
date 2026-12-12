@@ -1,0 +1,3 @@
+# uDMX (anyma) USB-DMX-adapter: toegankelijk voor de groep plugdev, zodat
+# sterklicht-node niet als root hoeft te draaien.
+SUBSYSTEM=="usb", ATTR{idVendor}=="16c0", ATTR{idProduct}=="05dc", ATTR{product}=="uDMX", MODE="0660", GROUP="plugdev"

@@ -1,0 +1,19 @@
+[Unit]
+Description=Sterklicht node (Art-Net naar DMX)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/sterklicht-node
+User=sterklicht-node
+Group=sterklicht-node
+SupplementaryGroups=plugdev
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,306 @@
+//! Eén universe: bronnen bijhouden, samenvoegen (merge) en de failsafe.
+
+use std::net::IpAddr;
+use std::time::{Duration, Instant};
+
+use crate::config::{Failsafe, Merge, Uitgang};
+
+pub const KANALEN: usize = 512;
+/// Art-Net 4: een node voegt hoogstens twee bronnen samen.
+const MAX_BRONNEN: usize = 2;
+
+#[derive(Debug, Clone)]
+pub struct Bron {
+    pub ip: IpAddr,
+    pub data: [u8; KANALEN],
+    pub laatst: Instant,
+    pub laatste_volgnummer: u8,
+    pub pakketten: u64,
+    /// Pakketten die tussendoor ontbraken (volgens de volgnummers).
+    pub gemist: u64,
+    /// Te laat aangekomen pakketten, die zijn weggegooid.
+    pub verkeerde_volgorde: u64,
+}
+
+/// Wat er met een ontvangen pakket gebeurde.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Ontvangst {
+    Gebruikt,
+    /// Een nieuwe bron, voor het logboek.
+    NieuweBron,
+    /// Te laat (lager volgnummer dan het vorige).
+    TeLaat,
+    /// Er zijn al twee andere bronnen actief.
+    TeVeelBronnen,
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Toestand {
+    /// Nog nooit iets ontvangen.
+    Wacht,
+    Ontvangt,
+    /// Signaal weg, laatste stand wordt vastgehouden.
+    Houdt,
+    /// Signaal weg, failsafe op blackout.
+    Blackout,
+}
+
+pub struct Universe {
+    pub merge: Merge,
+    pub failsafe: Failsafe,
+    pub failsafe_na: Duration,
+    pub bron_timeout: Duration,
+    pub bronnen: Vec<Bron>,
+    laatste_uitvoer: [u8; KANALEN],
+    laatste_pakket: Option<Instant>,
+}
+
+impl Universe {
+    pub fn new(uitgang: &Uitgang, bron_timeout: Duration) -> Self {
+        Self {
+            merge: uitgang.merge,
+            failsafe: uitgang.failsafe,
+            failsafe_na: Duration::from_secs_f32(uitgang.failsafe_na_sec),
+            bron_timeout,
+            bronnen: Vec::new(),
+            laatste_uitvoer: [0; KANALEN],
+            laatste_pakket: None,
+        }
+    }
+
+    /// Verwerkt een ArtDmx-pakket voor deze universe.
+    pub fn ontvang(&mut self, ip: IpAddr, sequence: u8, data: &[u8], nu: Instant) -> Ontvangst {
+        self.ruim_op(nu);
+        let mut nieuw = false;
+        let i = match self.bronnen.iter().position(|b| b.ip == ip) {
+            Some(i) => i,
+            None => {
+                if self.bronnen.len() >= MAX_BRONNEN {
+                    return Ontvangst::TeVeelBronnen;
+                }
+                nieuw = true;
+                self.bronnen.push(Bron {
+                    ip,
+                    data: [0; KANALEN],
+                    laatst: nu,
+                    laatste_volgnummer: 0,
+                    pakketten: 0,
+                    gemist: 0,
+                    verkeerde_volgorde: 0,
+                });
+                self.bronnen.len() - 1
+            }
+        };
+        let bron = &mut self.bronnen[i];
+        if sequence != 0 && bron.laatste_volgnummer != 0 {
+            // Volgnummers lopen 1..=255 en dan weer 1.
+            let verschil = volgnummer_afstand(bron.laatste_volgnummer, sequence);
+            if verschil < 0 && verschil > -64 {
+                bron.verkeerde_volgorde += 1;
+                return Ontvangst::TeLaat;
+            }
+            if verschil > 1 {
+                bron.gemist += (verschil - 1) as u64;
+            }
+        }
+        if sequence != 0 {
+            bron.laatste_volgnummer = sequence;
+        }
+        bron.data[..data.len()].copy_from_slice(data);
+        bron.data[data.len()..].fill(0);
+        bron.laatst = nu;
+        bron.pakketten += 1;
+        self.laatste_pakket = Some(nu);
+        if nieuw {
+            Ontvangst::NieuweBron
+        } else {
+            Ontvangst::Gebruikt
+        }
+    }
+
+    /// Haalt bronnen weg die te lang niets stuurden. Geeft hun IP's terug.
+    pub fn ruim_op(&mut self, nu: Instant) -> Vec<IpAddr> {
+        let timeout = self.bron_timeout;
+        let mut weg = Vec::new();
+        self.bronnen.retain(|b| {
+            let blijft = nu.saturating_duration_since(b.laatst) < timeout;
+            if !blijft {
+                weg.push(b.ip);
+            }
+            blijft
+        });
+        weg
+    }
+
+    pub fn toestand(&self, nu: Instant) -> Toestand {
+        match self.laatste_pakket {
+            None => Toestand::Wacht,
+            Some(t) if nu.saturating_duration_since(t) < self.failsafe_na => Toestand::Ontvangt,
+            Some(_) => match self.failsafe {
+                Failsafe::Houden => Toestand::Houdt,
+                Failsafe::Blackout => Toestand::Blackout,
+            },
+        }
+    }
+
+    /// De 512 kanalen die nu naar de adapter moeten.
+    pub fn uitvoer(&mut self, nu: Instant) -> [u8; KANALEN] {
+        match self.toestand(nu) {
+            Toestand::Wacht => return [0; KANALEN],
+            Toestand::Blackout => return [0; KANALEN],
+            Toestand::Houdt => return self.laatste_uitvoer,
+            Toestand::Ontvangt => {}
+        }
+        let actief: Vec<&Bron> = self
+            .bronnen
+            .iter()
+            .filter(|b| nu.saturating_duration_since(b.laatst) < self.bron_timeout)
+            .collect();
+        if actief.is_empty() {
+            return self.laatste_uitvoer;
+        }
+        let uit = match self.merge {
+            Merge::Htp => {
+                let mut uit = [0u8; KANALEN];
+                for b in &actief {
+                    for (u, &w) in uit.iter_mut().zip(b.data.iter()) {
+                        *u = (*u).max(w);
+                    }
+                }
+                uit
+            }
+            Merge::Ltp => {
+                actief.iter().max_by_key(|b| b.laatst).map(|b| b.data).unwrap_or([0; KANALEN])
+            }
+        };
+        self.laatste_uitvoer = uit;
+        uit
+    }
+}
+
+/// Hoeveel stappen `nieuw` na `oud` komt, met volgnummers 1..=255 (0 wordt overgeslagen).
+fn volgnummer_afstand(oud: u8, nieuw: u8) -> i32 {
+    let mut d = i32::from(nieuw) - i32::from(oud);
+    if d > 127 {
+        d -= 255;
+    } else if d < -127 {
+        d += 255;
+    }
+    d
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::Ipv4Addr;
+
+    fn ip(n: u8) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::new(2, 0, 0, n))
+    }
+
+    fn universe(merge: Merge, failsafe: Failsafe) -> Universe {
+        let u = Uitgang { merge, failsafe, failsafe_na_sec: 2.0, ..Uitgang::default() };
+        Universe::new(&u, Duration::from_secs(10))
+    }
+
+    #[test]
+    fn wacht_geeft_nullen() {
+        let mut u = universe(Merge::Htp, Failsafe::Houden);
+        let nu = Instant::now();
+        assert_eq!(u.toestand(nu), Toestand::Wacht);
+        assert_eq!(u.uitvoer(nu), [0; KANALEN]);
+    }
+
+    #[test]
+    fn een_bron_gaat_door() {
+        let mut u = universe(Merge::Htp, Failsafe::Houden);
+        let nu = Instant::now();
+        assert_eq!(u.ontvang(ip(1), 1, &[10, 20, 30], nu), Ontvangst::NieuweBron);
+        let uit = u.uitvoer(nu);
+        assert_eq!(&uit[..4], &[10, 20, 30, 0]);
+        assert_eq!(u.toestand(nu), Toestand::Ontvangt);
+    }
+
+    #[test]
+    fn htp_neemt_hoogste() {
+        let mut u = universe(Merge::Htp, Failsafe::Houden);
+        let nu = Instant::now();
+        u.ontvang(ip(1), 0, &[100, 0, 50], nu);
+        u.ontvang(ip(2), 0, &[0, 200, 40], nu);
+        assert_eq!(&u.uitvoer(nu)[..3], &[100, 200, 50]);
+    }
+
+    #[test]
+    fn ltp_neemt_laatste() {
+        let mut u = universe(Merge::Ltp, Failsafe::Houden);
+        let t0 = Instant::now();
+        u.ontvang(ip(1), 0, &[100, 100], t0);
+        u.ontvang(ip(2), 0, &[5, 6], t0 + Duration::from_millis(10));
+        assert_eq!(&u.uitvoer(t0 + Duration::from_millis(10))[..2], &[5, 6]);
+    }
+
+    #[test]
+    fn derde_bron_wordt_geweigerd() {
+        let mut u = universe(Merge::Htp, Failsafe::Houden);
+        let nu = Instant::now();
+        u.ontvang(ip(1), 0, &[1, 1], nu);
+        u.ontvang(ip(2), 0, &[1, 1], nu);
+        assert_eq!(u.ontvang(ip(3), 0, &[1, 1], nu), Ontvangst::TeVeelBronnen);
+    }
+
+    #[test]
+    fn bron_verloopt_na_timeout() {
+        let mut u = universe(Merge::Htp, Failsafe::Houden);
+        let t0 = Instant::now();
+        u.ontvang(ip(1), 0, &[1, 1], t0);
+        u.ontvang(ip(2), 0, &[1, 1], t0 + Duration::from_secs(9));
+        let weg = u.ruim_op(t0 + Duration::from_secs(11));
+        assert_eq!(weg, vec![ip(1)]);
+        assert_eq!(u.bronnen.len(), 1);
+    }
+
+    #[test]
+    fn houden_bewaart_laatste_stand() {
+        let mut u = universe(Merge::Htp, Failsafe::Houden);
+        let t0 = Instant::now();
+        u.ontvang(ip(1), 0, &[77, 88], t0);
+        u.uitvoer(t0);
+        let later = t0 + Duration::from_secs(30);
+        assert_eq!(u.toestand(later), Toestand::Houdt);
+        assert_eq!(&u.uitvoer(later)[..2], &[77, 88]);
+    }
+
+    #[test]
+    fn blackout_na_failsafe_tijd() {
+        let mut u = universe(Merge::Htp, Failsafe::Blackout);
+        let t0 = Instant::now();
+        u.ontvang(ip(1), 0, &[77, 88], t0);
+        assert_eq!(&u.uitvoer(t0 + Duration::from_secs(1))[..2], &[77, 88]);
+        assert_eq!(u.toestand(t0 + Duration::from_secs(3)), Toestand::Blackout);
+        assert_eq!(u.uitvoer(t0 + Duration::from_secs(3)), [0; KANALEN]);
+    }
+
+    #[test]
+    fn te_laat_pakket_wordt_weggegooid_en_gat_geteld() {
+        let mut u = universe(Merge::Htp, Failsafe::Houden);
+        let nu = Instant::now();
+        u.ontvang(ip(1), 10, &[1, 1], nu);
+        assert_eq!(u.ontvang(ip(1), 9, &[9, 9], nu), Ontvangst::TeLaat);
+        assert_eq!(&u.uitvoer(nu)[..2], &[1, 1]);
+        u.ontvang(ip(1), 13, &[2, 2], nu);
+        assert_eq!(u.bronnen[0].gemist, 2);
+        assert_eq!(u.bronnen[0].verkeerde_volgorde, 1);
+    }
+
+    #[test]
+    fn volgnummer_rond_255() {
+        assert_eq!(volgnummer_afstand(255, 1), 1);
+        assert_eq!(volgnummer_afstand(1, 255), -1);
+        assert_eq!(volgnummer_afstand(250, 3), 8);
+        let mut u = universe(Merge::Htp, Failsafe::Houden);
+        let nu = Instant::now();
+        u.ontvang(ip(1), 255, &[1, 1], nu);
+        assert_eq!(u.ontvang(ip(1), 1, &[2, 2], nu), Ontvangst::Gebruikt);
+        assert_eq!(u.bronnen[0].gemist, 0);
+    }
+}

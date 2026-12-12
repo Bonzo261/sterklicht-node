@@ -1,0 +1,19 @@
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+    getent group plugdev >/dev/null || addgroup --system plugdev
+    if ! getent passwd sterklicht-node >/dev/null; then
+        adduser --system --group --no-create-home --home /nonexistent sterklicht-node
+    fi
+    adduser sterklicht-node plugdev >/dev/null 2>&1 || true
+    udevadm control --reload-rules >/dev/null 2>&1 || true
+    udevadm trigger --subsystem-match=usb --attr-match=idVendor=16c0 >/dev/null 2>&1 || true
+    # Voorbeeldconfig op de bootpartitie zetten als er nog geen is.
+    for boot in /boot/firmware /boot; do
+        if [ -d "$boot" ] && [ -w "$boot" ] && [ ! -e "$boot/sterklicht-node.toml" ]; then
+            cp /usr/share/sterklicht-node/voorbeeld.toml "$boot/sterklicht-node.toml" || true
+            break
+        fi
+    done
+fi
+#DEBHELPER#

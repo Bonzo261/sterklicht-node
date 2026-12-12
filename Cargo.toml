@@ -1,0 +1,36 @@
+[package]
+name = "sterklicht-node"
+description = "Art-Net naar DMX node voor Sterklicht, op een Raspberry Pi met een USB-DMX-adapter"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+authors = ["Bonzo261"]
+publish = false
+
+[dependencies]
+nusb = "0.2"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+log = "0.4"
+env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[package.metadata.deb]
+maintainer = "Bonzo261"
+section = "net"
+priority = "optional"
+extended-description = "Ontvangt Art-Net en stuurt DMX uit via een uDMX USB-adapter. Instellingen in /boot/firmware/sterklicht-node.toml."
+maintainer-scripts = "packaging/debian"
+systemd-units = { unit-name = "sterklicht-node", enable = true, start = true }
+assets = [
+  ["target/release/sterklicht-node", "usr/bin/", "755"],
+  ["packaging/sterklicht-node.toml", "usr/share/sterklicht-node/voorbeeld.toml", "644"],
+  ["packaging/60-sterklicht-node.rules", "usr/lib/udev/rules.d/", "644"],
+  ["README.md", "usr/share/doc/sterklicht-node/README.md", "644"],
+]

@@ -1,0 +1,276 @@
+//! Sterklicht node: ontvangt Art-Net en stuurt DMX uit via een USB-adapter.
+
+mod artnet;
+mod config;
+mod uitvoer;
+mod universe;
+
+use std::collections::HashSet;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use config::{Adapter, Config, Uitgang};
+use uitvoer::Apparaat;
+use universe::{Ontvangst, Toestand, Universe, KANALEN};
+
+const HULP: &str = "\
+sterklicht-node: Art-Net naar DMX via een USB-adapter (uDMX)
+
+Gebruik:
+  sterklicht-node [--config PAD]      node starten
+  sterklicht-node adapters            aangesloten uDMX-adapters tonen
+  sterklicht-node test [--usb-poort P] KANAAL=WAARDE ...
+                                      kanalen direct zetten, bijv. 1=255 2=128
+                                      (stop eerst de service)
+  sterklicht-node --versie
+
+Zonder --config zoekt de node in:
+  /boot/firmware/sterklicht-node.toml, /boot/sterklicht-node.toml,
+  /etc/sterklicht-node.toml
+";
+
+fn main() -> ExitCode {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+        .format_timestamp(None)
+        .init();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let resultaat = match args.first().map(String::as_str) {
+        Some("adapters") => toon_adapters(),
+        Some("test") => test(&args[1..]),
+        Some("--versie" | "-V") => {
+            println!("sterklicht-node {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        Some("--help" | "-h" | "help") => {
+            print!("{HULP}");
+            Ok(())
+        }
+        _ => start(&args),
+    };
+    match resultaat {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            log::error!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn toon_adapters() -> Result<(), String> {
+    let lijst = uitvoer::zoek_udmx()?;
+    if lijst.is_empty() {
+        println!("Geen uDMX-adapter gevonden.");
+    }
+    for a in lijst {
+        println!(
+            "usb_poort = \"{}\"   {} {} {}",
+            a.usb_poort,
+            a.fabrikant,
+            a.product,
+            if a.serienummer.is_empty() {
+                String::new()
+            } else {
+                format!("serienummer {}", a.serienummer)
+            }
+        );
+    }
+    Ok(())
+}
+
+fn test(args: &[String]) -> Result<(), String> {
+    let mut poort = String::new();
+    let mut kanalen = [0u8; KANALEN];
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--usb-poort" {
+            poort = it.next().ok_or("--usb-poort zonder waarde")?.clone();
+            continue;
+        }
+        let (k, w) = a.split_once('=').ok_or_else(|| format!("'{a}': gebruik KANAAL=WAARDE"))?;
+        let k: usize = k.parse().map_err(|_| format!("'{k}' is geen kanaal"))?;
+        let w: u8 = w.parse().map_err(|_| format!("'{w}' is geen waarde 0-255"))?;
+        if !(1..=KANALEN).contains(&k) {
+            return Err(format!("kanaal {k} bestaat niet (1-512)"));
+        }
+        kanalen[k - 1] = w;
+    }
+    let mut udmx = uitvoer::Udmx::open(&poort)?;
+    udmx.stuur(&kanalen)?;
+    println!("Verstuurd naar {}. De adapter houdt deze stand vast.", udmx.beschrijving());
+    Ok(())
+}
+
+fn lees_config(args: &[String]) -> Result<Config, String> {
+    let pad = match args {
+        [] => Config::zoek(),
+        [vlag, pad] if vlag == "--config" => Some(PathBuf::from(pad)),
+        _ => return Err(format!("onbekende opties: {}\n\n{HULP}", args.join(" "))),
+    };
+    match pad {
+        Some(p) => {
+            let c = Config::lees(&p).map_err(|e| e.to_string())?;
+            log::info!("instellingen gelezen uit {}", p.display());
+            Ok(c)
+        }
+        None => {
+            log::warn!("geen configbestand gevonden, standaard: universe 1 op de eerste uDMX");
+            Ok(Config::default())
+        }
+    }
+}
+
+struct Uitgangslot {
+    port_address: u16,
+    universe: Arc<Mutex<Universe>>,
+}
+
+fn start(args: &[String]) -> Result<(), String> {
+    let config = lees_config(args)?;
+    log::info!("{} (sterklicht-node {})", config.node.naam, env!("CARGO_PKG_VERSION"));
+    let bron_timeout = Duration::from_secs_f32(config.artnet.bron_timeout_sec.max(1.0));
+
+    let mut sloten = Vec::new();
+    for u in &config.uitgangen {
+        let universe = Arc::new(Mutex::new(Universe::new(u, bron_timeout)));
+        sloten.push(Uitgangslot { port_address: u.port_address(), universe: universe.clone() });
+        let u = u.clone();
+        thread::Builder::new()
+            .name(format!("uitgang-{}", u.universe))
+            .spawn(move || uitgang_lus(u, universe))
+            .map_err(|e| e.to_string())?;
+    }
+
+    let ip: Ipv4Addr = config.artnet.luister_ip.parse().map_err(|_| "ongeldig luister_ip")?;
+    let socket = UdpSocket::bind(SocketAddr::new(IpAddr::V4(ip), artnet::ARTNET_PORT))
+        .map_err(|e| format!("kan niet luisteren op {ip}:{}: {e}", artnet::ARTNET_PORT))?;
+    socket.set_read_timeout(Some(Duration::from_millis(250))).map_err(|e| e.to_string())?;
+    log::info!("luistert naar Art-Net op {ip}:{}", artnet::ARTNET_PORT);
+    ontvang_lus(&socket, &sloten);
+    Ok(())
+}
+
+fn ontvang_lus(socket: &UdpSocket, sloten: &[Uitgangslot]) {
+    let mut buf = [0u8; 1024];
+    let mut geweigerd: HashSet<(IpAddr, u16)> = HashSet::new();
+    let mut vorige_opruiming = Instant::now();
+    loop {
+        if let Ok((n, van)) = socket.recv_from(&mut buf) {
+            if let Some(artnet::Pakket::Dmx(dmx)) = artnet::lees(&buf[..n]) {
+                let nu = Instant::now();
+                for slot in sloten.iter().filter(|s| s.port_address == dmx.port_address) {
+                    let mut u = slot.universe.lock().unwrap();
+                    let uni = slot.port_address + 1;
+                    match u.ontvang(van.ip(), dmx.sequence, dmx.data, nu) {
+                        Ontvangst::NieuweBron => {
+                            log::info!("universe {uni}: nieuwe bron {}", van.ip());
+                            geweigerd.remove(&(van.ip(), uni));
+                        }
+                        Ontvangst::TeVeelBronnen => {
+                            if geweigerd.insert((van.ip(), uni)) {
+                                log::warn!(
+                                    "universe {uni}: bron {} genegeerd, er sturen al twee bronnen",
+                                    van.ip()
+                                );
+                            }
+                        }
+                        Ontvangst::Gebruikt | Ontvangst::TeLaat => {}
+                    }
+                }
+            }
+        }
+        let nu = Instant::now();
+        if nu.duration_since(vorige_opruiming) >= Duration::from_secs(1) {
+            vorige_opruiming = nu;
+            for slot in sloten {
+                for ip in slot.universe.lock().unwrap().ruim_op(nu) {
+                    log::info!("universe {}: bron {ip} stuurt niet meer", slot.port_address + 1);
+                }
+            }
+        }
+    }
+}
+
+fn open_apparaat(u: &Uitgang) -> Result<Box<dyn Apparaat>, String> {
+    Ok(match u.adapter {
+        Adapter::Udmx => Box::new(uitvoer::Udmx::open(&u.usb_poort)?),
+        Adapter::Test => Box::new(uitvoer::TestApparaat::new(u.universe)),
+    })
+}
+
+/// Stuurt de universe met vaste verversing naar de adapter. Een uDMX houdt
+/// zelf de laatste stand vast, dus alleen bij een wijziging (en eens per
+/// seconde ter controle) gaat er iets over USB. Valt de adapter weg, dan
+/// probeert de lus hem elke twee seconden opnieuw te openen.
+fn uitgang_lus(u: Uitgang, universe: Arc<Mutex<Universe>>) {
+    let periode = Duration::from_secs_f32(1.0 / u.verversing_hz);
+    let mut apparaat: Option<Box<dyn Apparaat>> = None;
+    let mut laatste_poging: Option<Instant> = None;
+    let mut fout_gemeld = false;
+    let mut vorige: Option<[u8; KANALEN]> = None;
+    let mut vorige_verzending = Instant::now();
+    let mut vorige_toestand = Toestand::Wacht;
+
+    loop {
+        let start = Instant::now();
+        if apparaat.is_none()
+            && laatste_poging.is_none_or(|t| start.duration_since(t) >= Duration::from_secs(2))
+        {
+            laatste_poging = Some(start);
+            match open_apparaat(&u) {
+                Ok(a) => {
+                    log::info!("universe {}: {}", u.universe, a.beschrijving());
+                    apparaat = Some(a);
+                    fout_gemeld = false;
+                    vorige = None;
+                }
+                Err(e) => {
+                    if !fout_gemeld {
+                        log::warn!("universe {}: {e}; blijft opnieuw proberen", u.universe);
+                        fout_gemeld = true;
+                    }
+                }
+            }
+        }
+
+        let (kanalen, toestand) = {
+            let mut uni = universe.lock().unwrap();
+            (uni.uitvoer(start), uni.toestand(start))
+        };
+        if toestand != vorige_toestand {
+            match toestand {
+                Toestand::Ontvangt => log::info!("universe {}: ontvangt Art-Net", u.universe),
+                Toestand::Houdt => {
+                    log::warn!("universe {}: signaal weg, laatste stand blijft staan", u.universe)
+                }
+                Toestand::Blackout => log::warn!("universe {}: signaal weg, blackout", u.universe),
+                Toestand::Wacht => {}
+            }
+            vorige_toestand = toestand;
+        }
+
+        if let Some(a) = apparaat.as_mut() {
+            let gewijzigd = vorige.as_ref() != Some(&kanalen);
+            if gewijzigd || start.duration_since(vorige_verzending) >= Duration::from_secs(1) {
+                match a.stuur(&kanalen) {
+                    Ok(()) => {
+                        vorige = Some(kanalen);
+                        vorige_verzending = start;
+                    }
+                    Err(e) => {
+                        log::warn!("universe {}: {e}; adapter losgekoppeld?", u.universe);
+                        apparaat = None;
+                        fout_gemeld = true;
+                    }
+                }
+            }
+        }
+
+        if let Some(rest) = periode.checked_sub(start.elapsed()) {
+            thread::sleep(rest);
+        }
+    }
+}
