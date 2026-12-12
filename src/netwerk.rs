@@ -264,9 +264,9 @@ pub fn wifi_toevoegen(ssid: &str, wachtwoord: &str) -> Result<String, String> {
     if !wachtwoord.is_empty() && !(8..=63).contains(&wachtwoord.len()) {
         return Err("een wifi-wachtwoord is 8 t/m 63 tekens".into());
     }
-    if let Some(oud) = uuid_van_ssid(ssid) {
-        nmcli(&["connection", "delete", "uuid", &oud])?;
-    }
+    // Het oude profiel pas weghalen als het nieuwe er staat: mislukt het
+    // toevoegen, dan blijft het netwerk bekend.
+    let oud = uuid_van_ssid(ssid);
     let ifname = wifi_apparaat().unwrap_or_else(|| "wlan0".into());
     let mut args = vec![
         "connection",
@@ -286,9 +286,13 @@ pub fn wifi_toevoegen(ssid: &str, wachtwoord: &str) -> Result<String, String> {
         args.extend(["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", wachtwoord]);
     }
     let uit = nmcli(&args)?;
-    uuid_uit_melding(&uit)
+    let nieuw = uuid_uit_melding(&uit)
         .or_else(|| uuid_van_ssid(ssid))
-        .ok_or_else(|| "netwerk toegevoegd, maar niet teruggevonden".into())
+        .ok_or_else(|| "netwerk toegevoegd, maar niet teruggevonden".to_string())?;
+    if let Some(oud) = oud.filter(|o| *o != nieuw) {
+        let _ = nmcli(&["connection", "delete", "uuid", &oud]);
+    }
+    Ok(nieuw)
 }
 
 /// "Connection 'Theater' (6b0d…) successfully added." → de UUID.
@@ -441,9 +445,30 @@ pub fn wifi_uit_config(g: &Gedeeld) {
     if w.ssid.is_empty() {
         return;
     }
-    // Een netwerk dat de Pi al kent (bijv. uit Imager) wordt niet aangeraakt:
-    // opnieuw aanmaken zou een lopende verbinding verbreken.
-    if uuid_van_ssid(&w.ssid).is_none() {
+    // Zonder wachtwoord niets doen: dat is meestal een eerder overgenomen
+    // netwerk waarvan het wachtwoord al uit het bestand is gehaald.
+    if w.wachtwoord.is_empty() {
+        return;
+    }
+    if let Some(uuid) = uuid_van_ssid(&w.ssid) {
+        // Bekend netwerk met een (nieuw) wachtwoord in het bestand: alleen het
+        // wachtwoord bijwerken, het profiel blijft staan.
+        match nmcli(&[
+            "connection",
+            "modify",
+            "uuid",
+            &uuid,
+            "wifi-sec.key-mgmt",
+            "wpa-psk",
+            "wifi-sec.psk",
+            &w.wachtwoord,
+        ]) {
+            Ok(_) => {
+                log::info!("netwerk: wachtwoord van '{}' uit het configbestand bijgewerkt", w.ssid)
+            }
+            Err(e) => log::warn!("netwerk: wachtwoord van '{}' bijwerken mislukt: {e}", w.ssid),
+        }
+    } else {
         match wifi_toevoegen(&w.ssid, &w.wachtwoord) {
             Ok(_) => log::info!("netwerk: wifi '{}' uit het configbestand toegevoegd", w.ssid),
             Err(e) => {
@@ -452,10 +477,8 @@ pub fn wifi_uit_config(g: &Gedeeld) {
             }
         }
     }
-    if !w.wachtwoord.is_empty() {
-        if let Err(e) = crate::configbestand::wis_wifi_wachtwoord(&g.config_pad) {
-            log::warn!("wifi-wachtwoord niet uit het configbestand te halen: {e}");
-        }
+    if let Err(e) = crate::configbestand::wis_wifi_wachtwoord(&g.config_pad) {
+        log::warn!("wifi-wachtwoord niet uit het configbestand te halen: {e}");
     }
 }
 
