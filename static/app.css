@@ -135,6 +135,7 @@ select { -webkit-appearance: none; appearance: none; padding-right: 34px;
 .ipform label.row { flex-direction: row; align-items: center; color: var(--text); min-height: 44px; }
 
 /* Systeem */
+.bijwerken { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 10px; }
 dl.info { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 0; }
 dl.info dt { color: var(--muted); font-size: 13px; }
 dl.info dd { margin: 0; font-variant-numeric: tabular-nums; word-break: break-all; }

@@ -2,6 +2,7 @@
 
 mod artnet;
 mod artnet_node;
+mod bijwerken;
 mod config;
 mod configbestand;
 mod netwerk;

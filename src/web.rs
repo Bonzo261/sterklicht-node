@@ -17,7 +17,7 @@ use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::config::Config;
 use crate::universe::{Toestand, KANALEN};
-use crate::{configbestand, netwerk, piconnect, uitvoer, Gedeeld};
+use crate::{bijwerken, configbestand, netwerk, piconnect, uitvoer, Gedeeld};
 
 const INDEX: &str = include_str!("../static/index.html");
 const CSS: &str = include_str!("../static/app.css");
@@ -117,6 +117,14 @@ fn behandel(mut verzoek: Request, g: &Gedeeld) {
             Err(e) => fout(500, &e),
         },
         (Method::Post, p) if p.starts_with("/api/netwerk/") => netwerk_actie(g, p, &body),
+        (Method::Get, "/api/bijwerken") => match bijwerken::overzicht() {
+            Ok(o) => als_json(&json!(o)),
+            Err(e) => fout(502, &e),
+        },
+        (Method::Post, "/api/bijwerken") => match bijwerken::start() {
+            Ok(v) => als_json(&json!({ "ok": true, "versie": v })),
+            Err(e) => fout(400, &e),
+        },
         (Method::Get, "/api/piconnect") => als_json(&json!(piconnect::status(g))),
         (Method::Post, p) if p.starts_with("/api/piconnect/") => piconnect_actie(g, p),
         (Method::Get, "/api/systeem") => als_json(&systeem(g)),

@@ -74,7 +74,8 @@ De installatie zet de service aan, regelt de USB-rechten en zet een voorbeeld
 `sterklicht-node.toml` op de bootpartitie (`/boot/firmware`) als die er nog niet is.
 Open daarna `http://<naam-van-de-pi>.local` (of het IP-adres) in je browser.
 
-Bijwerken gaat op dezelfde manier: nieuw `.deb`-bestand downloaden en `sudo apt install`.
+Bijwerken: in de webinterface bij **Systeem › Zoeken naar updates** (de Pi heeft dan
+internet nodig), of met de hand: nieuw `.deb`-bestand downloaden en `sudo apt install`.
 
 ## Instellen
 

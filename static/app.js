@@ -617,6 +617,44 @@ async function laadLogboek() {
 
 $("log-vernieuw").addEventListener("click", laadLogboek);
 
+function bijwerkMelding(tekst, isFout = false) {
+  const m = $("bijwerken-melding");
+  m.textContent = tekst;
+  m.className = isFout ? "fout" : "small";
+}
+
+$("bijwerken-zoek").addEventListener("click", async () => {
+  bijwerkMelding("Zoeken…");
+  $("bijwerken").querySelectorAll(".nu").forEach((b) => b.remove());
+  let o;
+  try { o = await api("/api/bijwerken"); } catch (e) { return bijwerkMelding(e.message, true); }
+  if (o.bezig) return bijwerkMelding(o.bezig);
+  if (!o.beschikbaar) return bijwerkMelding(`Je hebt de nieuwste versie (${o.huidig}).`);
+  bijwerkMelding(`Versie ${o.nieuwst.versie} is beschikbaar (nu ${o.huidig}).`);
+  $("bijwerken").append(el("button", { type: "button", class: "primary nu", onclick: async (e) => {
+    if (!confirm(`Bijwerken naar versie ${o.nieuwst.versie}? De node herstart; de DMX-uitgang houdt de laatste stand vast.`)) return;
+    e.target.disabled = true;
+    try { await api("/api/bijwerken", {}); } catch (err) { e.target.disabled = false; return bijwerkMelding(err.message, true); }
+    bijwerkMelding("Downloaden en installeren… dit duurt op een Pi Zero een minuut of twee.");
+    const doel = o.nieuwst.versie;
+    for (let i = 0; i < 90; i++) {
+      await new Promise((r) => setTimeout(r, 3000));
+      try {
+        const s = await api("/api/status");
+        if (s.versie === doel) {
+          bijwerkMelding(`Bijgewerkt naar versie ${doel}.`);
+          e.target.remove();
+          laadSysteem(); laadLogboek();
+          return;
+        }
+        const b = await api("/api/bijwerken").catch(() => null);
+        if (b && b.bezig && b.bezig.startsWith("Mislukt")) { e.target.remove(); return bijwerkMelding(b.bezig, true); }
+      } catch {}
+    }
+    bijwerkMelding("Het duurt langer dan verwacht. Kijk in het logboek, of probeer het straks opnieuw.", true);
+  } }, `Bijwerken naar ${o.nieuwst.versie}`));
+});
+
 const PC_VERTALING = {
   "Signed in": "Gekoppeld", "Subscribed to events": "Verbonden met de dienst",
   "Screen sharing": "Scherm delen", "Remote shell": "Remote shell",
