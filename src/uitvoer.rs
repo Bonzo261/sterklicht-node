@@ -34,7 +34,28 @@ pub struct GevondenAdapter {
 
 fn usb_poort(info: &nusb::DeviceInfo) -> String {
     let keten: Vec<String> = info.port_chain().iter().map(|p| p.to_string()).collect();
-    format!("{}-{}", info.bus_id(), keten.join("."))
+    format!("{}-{}", normaliseer_bus(info.bus_id()), keten.join("."))
+}
+
+/// Linux geeft de bus als "001"; in sysfs en in het configbestand heet die "1".
+fn normaliseer_bus(bus: &str) -> &str {
+    let kort = bus.trim_start_matches('0');
+    if kort.is_empty() {
+        "0"
+    } else {
+        kort
+    }
+}
+
+/// Vergelijkt twee USB-poorten, zodat "001-1.3" en "1-1.3" hetzelfde zijn.
+pub fn zelfde_poort(a: &str, b: &str) -> bool {
+    let splits = |p: &str| -> (String, String) {
+        match p.trim().split_once('-') {
+            Some((bus, rest)) => (normaliseer_bus(bus).to_string(), rest.to_string()),
+            None => (p.trim().to_string(), String::new()),
+        }
+    };
+    splits(a) == splits(b)
 }
 
 /// Alle aangesloten uDMX-adapters. Andere apparaten met hetzelfde gedeelde
@@ -68,7 +89,7 @@ impl Udmx {
         let keuze = if usb_poort.is_empty() {
             lijst.into_iter().next()
         } else {
-            lijst.into_iter().find(|a| a.usb_poort == usb_poort)
+            lijst.into_iter().find(|a| zelfde_poort(&a.usb_poort, usb_poort))
         };
         let Some(a) = keuze else {
             return Err(if usb_poort.is_empty() {
@@ -135,5 +156,19 @@ impl Apparaat for TestApparaat {
 
     fn beschrijving(&self) -> String {
         format!("test-uitgang (geen hardware) universe {}", self.universe)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn poorten_vergelijken() {
+        assert!(zelfde_poort("001-1", "1-1"));
+        assert!(zelfde_poort("1-1.3", "001-1.3"));
+        assert!(!zelfde_poort("1-1.3", "1-1.4"));
+        assert_eq!(normaliseer_bus("001"), "1");
+        assert_eq!(normaliseer_bus("000"), "0");
     }
 }
