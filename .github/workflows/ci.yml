@@ -63,7 +63,8 @@ jobs:
         run: cargo build --release --target ${{ matrix.target }}
       - name: Controleren op ARMv6 (Pi Zero W)
         if: matrix.arch == 'armhf'
-        run: readelf -A target/${{ matrix.target }}/release/sterklicht-node | grep -q "Tag_CPU_arch: v6"
+        run: |
+          readelf -A target/${{ matrix.target }}/release/sterklicht-node | grep -q "Tag_CPU_arch: v6"
       - name: Debian-pakket maken
         run: |
           cargo install cargo-deb --locked
