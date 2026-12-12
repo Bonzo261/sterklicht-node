@@ -387,8 +387,27 @@ pub fn start_hotspot(ssid: &str, wachtwoord: &str) -> Result<(), String> {
     nmcli(&[
         "device", "wifi", "hotspot", "ifname", &ifname, "con-name", HOTSPOT, "ssid", ssid,
         "password", wachtwoord,
-    ])
-    .map(|_| ())
+    ])?;
+    // Nooit vanzelf opstarten: na een herstart gaat het eigen wifi voor.
+    nmcli(&["connection", "modify", HOTSPOT, "connection.autoconnect", "no"]).map(|_| ())
+}
+
+/// Probeert de bekende netwerken één voor één actief. NetworkManager geeft
+/// het na een paar mislukte pogingen zelf op (tot een herstart), dus hierop
+/// wachten is niet genoeg.
+fn probeer_bekende() -> bool {
+    let Ok(lijst) = verbindingen() else { return false };
+    for v in lijst.iter().filter(|v| v.naam != HOTSPOT && v.automatisch && v.methode != "shared") {
+        log::info!("netwerk: probeer '{}'", v.naam);
+        match nmcli(&["--wait", "30", "connection", "up", "uuid", &v.uuid]) {
+            Ok(_) => {
+                log::info!("netwerk: weer verbonden via '{}'", v.naam);
+                return true;
+            }
+            Err(e) => log::info!("netwerk: '{}' lukt niet: {e}", v.naam),
+        }
+    }
+    false
 }
 
 pub fn stop_hotspot() -> Result<(), String> {
@@ -484,12 +503,24 @@ pub fn start_wachter(g: Arc<Gedeeld>) {
                     if nu.duration_since(sinds) > Duration::from_secs(300) && !in_gebruik {
                         log::info!("netwerk: noodhotspot even uit om bekende netwerken te proberen");
                         let _ = stop_hotspot();
+                        thread::sleep(Duration::from_secs(5));
+                        probeer_bekende();
                         hotspot_sinds = None;
-                        los_sinds = Some(nu);
+                        // Lukt het niet, dan gaat de hotspot meteen weer aan.
+                        los_sinds = Instant::now().checked_sub(Duration::from_secs(90));
                     }
                     continue;
                 }
                 let sinds = *los_sinds.get_or_insert(nu);
+                if nu.duration_since(sinds) >= Duration::from_secs(45)
+                    && nu.duration_since(sinds) < Duration::from_secs(55)
+                {
+                    // Halverwege zelf een duwtje geven, voor als NetworkManager opgaf.
+                    if probeer_bekende() {
+                        los_sinds = None;
+                        continue;
+                    }
+                }
                 if nu.duration_since(sinds) >= Duration::from_secs(90) {
                     let ssid = hotspot_naam(&g.config.node.naam);
                     match start_hotspot(&ssid, &g.config.netwerk.hotspot_wachtwoord) {
