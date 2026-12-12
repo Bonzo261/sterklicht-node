@@ -45,6 +45,10 @@ pub fn bewerk(bestaand: Option<&str>, c: &Config) -> Result<String, String> {
     let web = tabel(&mut doc, "web");
     zet(web, "poort", i64::from(c.web.poort).into());
 
+    let netwerk = tabel(&mut doc, "netwerk");
+    zet(netwerk, "noodhotspot", c.netwerk.noodhotspot.into());
+    zet(netwerk, "hotspot_wachtwoord", c.netwerk.hotspot_wachtwoord.as_str().into());
+
     if !doc.get("uitgang").is_some_and(Item::is_array_of_tables) {
         doc.insert("uitgang", Item::ArrayOfTables(ArrayOfTables::new()));
     }
@@ -118,10 +122,16 @@ pub fn schrijf(pad: &Path, c: &Config) -> Result<(), String> {
     let bestaand = std::fs::read_to_string(pad).ok();
     let tekst = bewerk(bestaand.as_deref(), c)?;
     // Controle: wat we schrijven moet weer precies deze instellingen geven.
-    let terug = Config::parse(&tekst).map_err(|e| format!("interne fout bij opslaan: {e}"))?;
+    let mut terug = Config::parse(&tekst).map_err(|e| format!("interne fout bij opslaan: {e}"))?;
+    // [wifi] wordt hier niet aangeraakt; dat beheert de node zelf.
+    terug.wifi = c.wifi.clone();
     if &terug != c {
         return Err("interne fout bij opslaan: bestand komt niet overeen".into());
     }
+    schrijf_tekst(pad, &tekst)
+}
+
+fn schrijf_tekst(pad: &Path, tekst: &str) -> Result<(), String> {
     let tijdelijk = pad.with_extension("toml.nieuw");
     let mut f = std::fs::File::create(&tijdelijk)
         .map_err(|e| format!("{} niet te schrijven: {e}", tijdelijk.display()))?;
@@ -129,6 +139,29 @@ pub fn schrijf(pad: &Path, c: &Config) -> Result<(), String> {
     drop(f);
     std::fs::rename(&tijdelijk, pad)
         .map_err(|e| format!("{} niet te vervangen: {e}", pad.display()))
+}
+
+/// Maakt het wifi-wachtwoord in het bestand leeg, met een korte uitleg.
+pub fn wis_wifi_wachtwoord(pad: &Path) -> Result<(), String> {
+    let tekst = std::fs::read_to_string(pad).map_err(|e| e.to_string())?;
+    let nieuw = zonder_wifi_wachtwoord(&tekst)?;
+    if nieuw != tekst {
+        schrijf_tekst(pad, &nieuw)?;
+    }
+    Ok(())
+}
+
+fn zonder_wifi_wachtwoord(tekst: &str) -> Result<String, String> {
+    let mut doc: DocumentMut =
+        tekst.parse().map_err(|e| format!("configbestand onleesbaar: {e}"))?;
+    if let Some(wifi) = doc.get_mut("wifi").and_then(Item::as_table_mut) {
+        if wifi.get("wachtwoord").and_then(Item::as_str).is_some_and(|w| !w.is_empty()) {
+            let mut leeg = Value::from("");
+            leeg.decor_mut().set_suffix("  # opgeslagen op de Pi");
+            wifi.insert("wachtwoord", value(leeg));
+        }
+    }
+    Ok(doc.to_string())
 }
 
 #[cfg(test)]
@@ -171,7 +204,7 @@ mod tests {
         assert_eq!(Config::parse(&tekst).unwrap().node.wachtwoord, "geheim");
         c.node.wachtwoord.clear();
         let zonder = bewerk(Some(&tekst), &c).unwrap();
-        assert!(!zonder.contains("wachtwoord"));
+        assert!(!zonder.contains("geheim"));
     }
 
     #[test]
@@ -184,5 +217,23 @@ mod tests {
         schrijf(&pad, &c).unwrap();
         assert_eq!(Config::lees(&pad).unwrap(), c);
         std::fs::remove_dir_all(&map).unwrap();
+    }
+
+    #[test]
+    fn wifi_wachtwoord_wissen() {
+        let t = "[wifi]\nland = \"NL\"\nssid = \"Theater\"\nwachtwoord = \"geheim123\"\n";
+        let n = zonder_wifi_wachtwoord(t).unwrap();
+        assert!(n.contains("wachtwoord = \"\"  # opgeslagen op de Pi"));
+        assert!(n.contains("ssid = \"Theater\""));
+        assert_eq!(zonder_wifi_wachtwoord(&n).unwrap(), n);
+    }
+
+    #[test]
+    fn wifi_blijft_staan_bij_opslaan() {
+        let t = "[wifi]\nssid = \"Theater\"\nwachtwoord = \"geheim123\"\n";
+        let mut c = Config::parse(t).unwrap();
+        c.node.naam = "Nieuw".into();
+        let n = bewerk(Some(t), &c).unwrap();
+        assert!(n.contains("wachtwoord = \"geheim123\""));
     }
 }

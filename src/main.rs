@@ -3,13 +3,14 @@
 mod artnet;
 mod config;
 mod configbestand;
+mod netwerk;
 mod uitvoer;
 mod universe;
 mod web;
 
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -113,6 +114,14 @@ pub struct Gedeeld {
     pub config_pad: PathBuf,
     pub uitgangen: Vec<Arc<Mutex<Universe>>>,
     pub gestart: Instant,
+    /// Wanneer de webinterface voor het laatst iets vroeg.
+    pub webverzoek: Mutex<Option<Instant>>,
+}
+
+impl Gedeeld {
+    pub fn laatste_webverzoek(&self) -> Option<Instant> {
+        *self.webverzoek.lock().unwrap()
+    }
 }
 
 fn lees_config(args: &[String]) -> Result<(Config, PathBuf), String> {
@@ -162,7 +171,16 @@ fn start(args: &[String]) -> Result<(), String> {
         config_pad,
         uitgangen: alle,
         gestart: Instant::now(),
+        webverzoek: Mutex::new(None),
     });
+    if Path::new("/run/NetworkManager").exists() || std::env::var_os("STERKLICHT_NETWERK").is_some()
+    {
+        let g = gedeeld.clone();
+        thread::spawn(move || netwerk::wifi_uit_config(&g));
+        netwerk::start_wachter(gedeeld.clone());
+    } else {
+        log::info!("geen NetworkManager gevonden; netwerkbeheer staat uit");
+    }
     if config.web.poort != 0 {
         web::start(gedeeld.clone())?;
     }

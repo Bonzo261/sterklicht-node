@@ -18,6 +18,7 @@
     <button type="button" data-tab="status">Status</button>
     <button type="button" data-tab="kanalen">Kanalen</button>
     <button type="button" data-tab="testen">Testen</button>
+    <button type="button" data-tab="netwerk">Netwerk</button>
     <button type="button" data-tab="instellingen">Instellingen</button>
     <button type="button" data-tab="systeem">Systeem</button>
   </nav>
@@ -72,6 +73,43 @@
   </div>
 </section>
 
+<!-- ========================= NETWERK ======================== -->
+<section class="page" id="page-netwerk">
+  <div class="kolom">
+    <div class="card">
+      <div class="cardhead">
+        <h2>Aansluitingen</h2>
+        <span class="spacer"></span>
+        <button type="button" id="net-vernieuw">Vernieuwen</button>
+      </div>
+      <div id="net-hotspot" class="banner" hidden></div>
+      <div id="net-aansluitingen"></div>
+      <p class="fout" id="net-fout" hidden></p>
+    </div>
+    <div class="card">
+      <div class="cardhead">
+        <h2>Wifi toevoegen</h2>
+        <span class="spacer"></span>
+        <button type="button" id="wifi-zoek">Zoeken</button>
+      </div>
+      <div class="wifilijst" id="wifi-lijst"></div>
+      <form class="form rij" id="wifi-form" autocomplete="off">
+        <label>Netwerknaam <input type="text" name="ssid" maxlength="32" required></label>
+        <label>Wachtwoord <input type="text" name="wachtwoord" maxlength="63" placeholder="leeg = open netwerk"></label>
+        <button type="submit" name="opslaan">Opslaan</button>
+        <button type="submit" class="primary" name="verbinden">Opslaan en verbinden</button>
+      </form>
+      <p class="muted small">Opgeslagen netwerken gebruikt de Pi vanzelf zodra ze in de buurt zijn, bijvoorbeeld de wifi van het theater.</p>
+      <p class="muted small" id="wifi-melding"></p>
+    </div>
+  </div>
+  <div class="card grow scroll">
+    <div class="cardhead"><h2>Opgeslagen verbindingen</h2></div>
+    <div id="net-verbindingen"></div>
+    <p class="muted small">Let op: pas je de verbinding aan waarover je nu met de node praat, dan kan de webinterface even wegvallen. Kom je er niet meer in, dan maakt de node na anderhalve minuut zonder netwerk zijn eigen wifi-netwerk (noodhotspot) en bereik je hem op <b>http://10.42.0.1</b>.</p>
+  </div>
+</section>
+
 <!-- ======================= INSTELLINGEN ===================== -->
 <section class="page" id="page-instellingen">
   <div class="card grow scroll">
@@ -96,6 +134,12 @@
         <label>Luisteren op IP <input type="text" name="luister_ip"></label>
         <label>Bron vergeten na (s) <input type="number" name="bron_timeout_sec" min="1" max="60" step="1"></label>
         <label>Poort webinterface <input type="number" name="poort" min="1" max="65535"></label>
+      </fieldset>
+      <fieldset>
+        <legend>Netwerk</legend>
+        <label class="row"><input type="checkbox" name="noodhotspot"> Noodhotspot als er geen netwerk is</label>
+        <label>Wachtwoord noodhotspot <input type="text" name="hotspot_wachtwoord" minlength="8" maxlength="63"></label>
+        <span class="hint muted small">De hotspot heet zoals de node. Wifi-netwerken en IP-adressen stel je in bij <b>Netwerk</b>.</span>
       </fieldset>
       <div id="uitgang-velden"></div>
       <div class="formbar">

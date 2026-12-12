@@ -14,6 +14,20 @@ naam = "Sterklicht node"
 # Poort van de webinterface: http://<naam-van-de-pi>.local
 poort = 80
 
+[wifi]
+# Wifi voor de eerste start. De node zet dit netwerk in de Pi en maakt het
+# wachtwoord hier daarna leeg. Meer netwerken voeg je toe in de webinterface
+# (tabblad Netwerk). Leeg laten als je wifi al in Raspberry Pi Imager invulde.
+land = "NL"
+ssid = ""
+wachtwoord = ""
+
+[netwerk]
+# Vindt de node anderhalve minuut geen netwerk, dan maakt hij zijn eigen
+# wifi-netwerk met de naam van de node. Webinterface: http://10.42.0.1
+noodhotspot = true
+hotspot_wachtwoord = "sterklicht"
+
 [artnet]
 # Op welk IP-adres de node luistert. 0.0.0.0 = alle netwerkkaarten.
 luister_ip = "0.0.0.0"

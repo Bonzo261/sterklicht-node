@@ -107,6 +107,32 @@ select { -webkit-appearance: none; appearance: none; padding-right: 34px;
   background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
   background-position: calc(100% - 18px) 19px, calc(100% - 12px) 19px; background-size: 6px 6px; background-repeat: no-repeat; }
 
+/* Netwerk */
+.kolom { display: flex; flex-direction: column; gap: 12px; width: 460px; flex: none; min-height: 0; overflow: auto; }
+.kolom > .card { flex: none; }
+.banner { background: var(--yellow); color: #141414; border-radius: 8px; padding: 10px 12px; font-weight: 600;
+  display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.banner button { min-height: 40px; }
+.aansl { display: flex; flex-direction: column; gap: 4px; padding: 10px 0; border-top: 1px solid var(--line); }
+.aansl:first-child { border-top: 0; }
+.aansl .kop { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+.aansl .ip { font-variant-numeric: tabular-nums; font-size: 18px; }
+.wifilijst { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow: auto; }
+.wifilijst button { justify-content: space-between; min-height: 44px; }
+.wifilijst button.on { background: var(--navy); }
+.balk { display: inline-block; width: 60px; height: 8px; border-radius: 4px; background: var(--line); position: relative; overflow: hidden; }
+.balk i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ok); }
+.form.rij { flex-direction: row; flex-wrap: wrap; align-items: end; gap: 8px; }
+.verb { border-top: 1px solid var(--line); padding: 10px 0; display: flex; flex-direction: column; gap: 8px; }
+.verb:first-child { border-top: 0; }
+.verb .kop { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.verb .kop b { font-size: 16px; }
+.verb .knoppen button { min-height: 40px; }
+.ipform { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 8px; padding: 10px; }
+.ipform label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.ipform label.row { flex-direction: row; align-items: center; color: var(--text); min-height: 44px; }
+
 /* Systeem */
 dl.info { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 0; }
 dl.info dt { color: var(--muted); font-size: 13px; }
@@ -120,11 +146,11 @@ pre.log { flex: 1; min-height: 0; overflow: auto; margin: 0; background: var(--b
   .tabs { margin-left: 0; }
   .tabs button { min-width: 0; padding: 0 12px; }
   .page.active { flex-direction: column; overflow: auto; }
-  .card.side { width: auto; }
+  .card.side, .kolom { width: auto; }
 }
 @media (max-width: 700px) {
   body { padding: 8px; height: auto; min-height: 100vh; }
-  .tabs { width: 100%; order: 3; }
-  .tabs button { flex: 1; padding: 0 2px; font-size: 13px; min-height: 44px; }
+  .tabs { width: 100%; order: 3; display: grid; grid-template-columns: repeat(3, 1fr); }
+  .tabs button { padding: 0 2px; font-size: 14px; min-height: 44px; }
   .outgrid, .faders, pre.log { min-height: 60vh; }
 }

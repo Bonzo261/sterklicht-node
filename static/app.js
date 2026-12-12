@@ -61,6 +61,7 @@ function kiesTab(tab) {
   for (const p of document.querySelectorAll(".page")) p.classList.toggle("active", p.id === `page-${tab}`);
   if (tab === "instellingen") laadConfig();
   if (tab === "systeem") { laadSysteem(); laadLogboek(); }
+  if (tab === "netwerk") laadNetwerk();
   if (tab === "testen") bouwFaders();
 }
 
@@ -377,6 +378,8 @@ async function laadConfig() {
   f.luister_ip.value = c.artnet.luister_ip;
   f.bron_timeout_sec.value = c.artnet.bron_timeout_sec;
   f.poort.value = c.web.poort;
+  f.noodhotspot.checked = c.netwerk.noodhotspot;
+  f.hotspot_wachtwoord.value = c.netwerk.hotspot_wachtwoord;
   $("config-pad").textContent = c.pad;
   $("uitgang-velden").replaceChildren(...c.uitgang.map(uitgangVeld));
   melding("");
@@ -405,6 +408,7 @@ $("config-form").addEventListener("submit", async (e) => {
       node: { naam: f.naam.value.trim() },
       artnet: { luister_ip: f.luister_ip.value.trim(), bron_timeout_sec: Number(f.bron_timeout_sec.value) },
       web: { poort: Number(f.poort.value) },
+      netwerk: { noodhotspot: f.noodhotspot.checked, hotspot_wachtwoord: f.hotspot_wachtwoord.value },
       uitgang: uitgangen,
     },
   };
@@ -433,6 +437,150 @@ async function wachtOpHerstart() {
     await new Promise((r) => setTimeout(r, 1000));
   }
 }
+
+/* ------------------------------ netwerk ---------------------------- */
+
+const SOORT = { wifi: "Wifi", ethernet: "Ethernet" };
+const TOESTAND_NET = {
+  connected: ["Verbonden", "ok"], disconnected: ["Niet verbonden", ""], unavailable: ["Niet beschikbaar", ""],
+  unmanaged: ["Niet beheerd", ""], connecting: ["Verbinden…", "warn"],
+};
+let ipOpen = null;
+
+function netMelding(id, tekst, isFout = false) {
+  const m = $(id);
+  m.textContent = tekst;
+  m.className = isFout ? "fout" : "muted small";
+  m.hidden = !tekst;
+}
+
+async function laadNetwerk() {
+  let n;
+  try {
+    n = await api("/api/netwerk");
+    netMelding("net-fout", "");
+  } catch (e) {
+    netMelding("net-fout", `Netwerk niet te lezen: ${e.message}`, true);
+    return;
+  }
+  const hs = $("net-hotspot");
+  hs.hidden = !n.hotspot;
+  if (n.hotspot) {
+    hs.replaceChildren(
+      el("span", {}, `Noodhotspot staat aan: wifi “${staat.status ? staat.status.naam : "node"}”, adres http://10.42.0.1`),
+      el("button", { type: "button", onclick: async () => {
+        await api("/api/netwerk/hotspot", { aan: false }).catch((e) => netMelding("net-fout", e.message, true));
+        setTimeout(laadNetwerk, 2000);
+      } }, "Hotspot uit"));
+  }
+  $("net-aansluitingen").replaceChildren(...(n.aansluitingen.length ? n.aansluitingen.map((a) => {
+    const [tekst, kleur] = TOESTAND_NET[a.toestand.split(" ")[0]] || [a.toestand, ""];
+    return el("div", { class: "aansl" },
+      el("div", { class: "kop" }, el("span", { class: `dot ${kleur}` }), `${SOORT[a.soort] || a.soort} (${a.naam})`,
+        el("span", { class: "muted small" }, tekst)),
+      a.verbinding ? el("div", { class: "small" }, a.verbinding === "sterklicht-hotspot" ? "Noodhotspot" : a.verbinding) : null,
+      a.ip.length ? el("div", { class: "ip" }, a.ip.join(", ")) : null,
+      a.gateway ? el("div", { class: "muted small" }, `Gateway ${a.gateway}`) : null);
+  }) : [el("p", { class: "empty" }, "Geen wifi of ethernet gevonden.")]));
+
+  const verbindingen = n.verbindingen.filter((v) => v.naam !== "sterklicht-hotspot");
+  $("net-verbindingen").replaceChildren(...(verbindingen.length ? verbindingen.map(verbindingRij) :
+    [el("p", { class: "empty" }, "Nog geen opgeslagen verbindingen.")]));
+}
+
+function verbindingRij(v) {
+  const ipTekst = v.methode === "manual" ? `Vast: ${v.adressen}${v.gateway ? `, gateway ${v.gateway}` : ""}` : "Automatisch (DHCP)";
+  const rij = el("div", { class: "verb" },
+    el("div", { class: "kop" },
+      el("span", { class: `dot ${v.actief_op ? "ok" : ""}` }),
+      el("b", {}, v.naam),
+      el("span", { class: "tag" }, SOORT[v.soort] || v.soort),
+      v.ssid && v.ssid !== v.naam ? el("span", { class: "muted small" }, `netwerk ${v.ssid}`) : null,
+      v.actief_op ? el("span", { class: "muted small" }, `actief op ${v.actief_op}`) : null,
+      el("span", { class: "spacer" }),
+      el("span", { class: "small" }, ipTekst)),
+    el("div", { class: "knoppen" },
+      v.actief_op ? null : el("button", { type: "button", onclick: async () => {
+        await api("/api/netwerk/verbinden", { uuid: v.uuid }).catch((e) => netMelding("net-fout", e.message, true));
+        setTimeout(laadNetwerk, 4000);
+      } }, "Verbinden"),
+      el("button", { type: "button", onclick: () => { ipOpen = ipOpen === v.uuid ? null : v.uuid; laadNetwerk(); } }, "IP-adres"),
+      el("button", { type: "button", class: "danger", onclick: async () => {
+        const waarschuwing = v.actief_op ? " Deze verbinding is nu actief; de webinterface kan wegvallen." : "";
+        if (!confirm(`Verbinding “${v.naam}” verwijderen?${waarschuwing}`)) return;
+        await api("/api/netwerk/verwijder", { uuid: v.uuid }).catch((e) => netMelding("net-fout", e.message, true));
+        laadNetwerk();
+      } }, "Verwijderen")));
+  if (ipOpen === v.uuid) rij.append(ipFormulier(v));
+  return rij;
+}
+
+function ipFormulier(v) {
+  const vast = el("input", { type: "checkbox", checked: v.methode === "manual" });
+  const adres = el("input", { type: "text", value: v.adressen, placeholder: "2.0.0.10/8" });
+  const gw = el("input", { type: "text", value: v.gateway, placeholder: "leeg = geen" });
+  const dns = el("input", { type: "text", value: v.dns, placeholder: "leeg = geen" });
+  const nu = el("input", { type: "checkbox", checked: true });
+  const velden = [adres, gw, dns];
+  const bij = () => velden.forEach((x) => { x.disabled = !vast.checked; });
+  vast.addEventListener("change", bij);
+  bij();
+  const melding = el("span", { class: "muted small" });
+  return el("div", { class: "ipform" },
+    el("label", { class: "row" }, vast, " Vast IP-adres"),
+    el("label", {}, "Adres/lengte", adres),
+    el("label", {}, "Gateway", gw),
+    el("label", {}, "DNS", dns),
+    el("label", { class: "row" }, nu, " Meteen toepassen"),
+    el("button", { type: "button", class: "primary", onclick: async () => {
+      if (nu.checked && v.actief_op && !confirm("Deze verbinding is actief. Als je hierover met de node praat, kan de webinterface wegvallen. Doorgaan?")) return;
+      try {
+        await api("/api/netwerk/ip", {
+          uuid: v.uuid, adres: vast.checked ? adres.value.trim() : "", gateway: vast.checked ? gw.value.trim() : "",
+          dns: vast.checked ? dns.value.trim() : "", nu_verbinden: nu.checked && !!v.actief_op,
+        });
+        ipOpen = null;
+        setTimeout(laadNetwerk, nu.checked ? 4000 : 0);
+        melding.textContent = "Opgeslagen.";
+      } catch (e) { melding.textContent = e.message; melding.className = "fout"; }
+    } }, "Opslaan"),
+    el("span", { class: "hint muted small" }, "Art-Net gebruikt vaak 2.x.x.x met lengte 8, bijvoorbeeld 2.0.0.10/8."),
+    melding);
+}
+
+$("net-vernieuw").addEventListener("click", laadNetwerk);
+$("wifi-zoek").addEventListener("click", async () => {
+  const lijst = $("wifi-lijst");
+  lijst.replaceChildren(el("p", { class: "muted small" }, "Zoeken…"));
+  let r;
+  try { r = await api("/api/netwerk/scan"); } catch (e) {
+    lijst.replaceChildren(el("p", { class: "fout" }, `Zoeken lukt niet: ${e.message}`));
+    return;
+  }
+  if (!r.netwerken.length) { lijst.replaceChildren(el("p", { class: "muted small" }, "Geen netwerken gevonden.")); return; }
+  lijst.replaceChildren(...r.netwerken.map((n) => el("button", { type: "button", class: n.in_gebruik ? "on" : "", onclick: () => {
+    const f = $("wifi-form");
+    f.ssid.value = n.ssid;
+    f.wachtwoord.value = "";
+    f.wachtwoord.placeholder = n.beveiliging ? "wachtwoord" : "open netwerk";
+    f.wachtwoord.focus();
+  } }, el("span", {}, n.ssid, n.beveiliging ? " 🔒" : ""),
+     el("span", { class: "balk", title: `${n.signaal}%` }, el("i", { style: `width:${n.signaal}%` })))));
+});
+$("wifi-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const verbinden = e.submitter && e.submitter.name === "verbinden";
+  if (verbinden && !confirm("De Pi schakelt nu over naar dit netwerk. Zit je zelf via wifi op de node, dan valt de webinterface weg; zoek hem dan op in het nieuwe netwerk. Doorgaan?")) return;
+  try {
+    await api("/api/netwerk/wifi", { ssid: f.ssid.value.trim(), wachtwoord: f.wachtwoord.value, nu_verbinden: verbinden });
+    netMelding("wifi-melding", verbinden ? `“${f.ssid.value}” opgeslagen; de Pi verbindt…` : `“${f.ssid.value}” opgeslagen.`);
+    f.reset();
+    setTimeout(laadNetwerk, verbinden ? 5000 : 300);
+  } catch (err) {
+    netMelding("wifi-melding", err.message, true);
+  }
+});
 
 /* ------------------------------ systeem ---------------------------- */
 

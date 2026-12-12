@@ -17,7 +17,7 @@ use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::config::Config;
 use crate::universe::{Toestand, KANALEN};
-use crate::{configbestand, uitvoer, Gedeeld};
+use crate::{configbestand, netwerk, uitvoer, Gedeeld};
 
 const INDEX: &str = include_str!("../static/index.html");
 const CSS: &str = include_str!("../static/app.css");
@@ -81,6 +81,9 @@ fn behandel(mut verzoek: Request, g: &Gedeeld) {
         return;
     }
     let pad = verzoek.url().split('?').next().unwrap_or("/").to_string();
+    if pad.starts_with("/api/") {
+        *g.webverzoek.lock().unwrap() = Some(Instant::now());
+    }
     let methode = verzoek.method().clone();
     let mut body = String::new();
     if methode == Method::Post
@@ -108,6 +111,12 @@ fn behandel(mut verzoek: Request, g: &Gedeeld) {
             Err(e) => fout(400, &e),
         },
         (Method::Get, "/api/adapters") => adapters(),
+        (Method::Get, "/api/netwerk") => netwerk_status(),
+        (Method::Get, "/api/netwerk/scan") => match netwerk::scan() {
+            Ok(l) => als_json(&json!({ "netwerken": l })),
+            Err(e) => fout(500, &e),
+        },
+        (Method::Post, p) if p.starts_with("/api/netwerk/") => netwerk_actie(g, p, &body),
         (Method::Get, "/api/systeem") => als_json(&systeem(g)),
         (Method::Get, "/api/logboek") => logboek(),
         (Method::Get, "/sterklicht-node.toml") => match std::fs::read(&g.config_pad) {
@@ -314,11 +323,81 @@ fn bewaar_config(g: &Gedeeld, body: &str) -> Result<(), String> {
         serde_json::from_str(body).map_err(|e| format!("instellingen onleesbaar: {e}"))?;
     let mut c = v.config;
     c.node.wachtwoord = v.wachtwoord.unwrap_or_else(|| g.config.node.wachtwoord.clone());
+    c.wifi = g.config.wifi.clone();
     c.node.naam = c.node.naam.trim().to_string();
     c.controleer().map_err(|e| e.to_string())?;
     configbestand::schrijf(&g.config_pad, &c)?;
     log::info!("instellingen opgeslagen in {}", g.config_pad.display());
     Ok(())
+}
+
+fn netwerk_status() -> Antwoord {
+    let aansluitingen = netwerk::aansluitingen();
+    let verbindingen = netwerk::verbindingen();
+    match (aansluitingen, verbindingen) {
+        (Ok(a), Ok(v)) => {
+            let hotspot =
+                a.iter().any(|x| x.verbinding == netwerk::HOTSPOT && x.toestand == "connected");
+            als_json(&json!({ "aansluitingen": a, "verbindingen": v, "hotspot": hotspot }))
+        }
+        (Err(e), _) | (_, Err(e)) => fout(500, &e),
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct NetwerkVerzoek {
+    uuid: String,
+    ssid: String,
+    wachtwoord: String,
+    nu_verbinden: bool,
+    adres: String,
+    gateway: String,
+    dns: String,
+    aan: bool,
+}
+
+fn netwerk_actie(g: &Gedeeld, pad: &str, body: &str) -> Antwoord {
+    let v: NetwerkVerzoek = match serde_json::from_str(body) {
+        Ok(v) => v,
+        Err(e) => return fout(400, &format!("verzoek onleesbaar: {e}")),
+    };
+    let resultaat = match pad {
+        "/api/netwerk/wifi" => netwerk::wifi_toevoegen(v.ssid.trim(), &v.wachtwoord).map(|uuid| {
+            log::info!("netwerk: wifi '{}' toegevoegd via de webinterface", v.ssid.trim());
+            if v.nu_verbinden {
+                netwerk::verbind_later(uuid);
+            }
+        }),
+        "/api/netwerk/ip" => {
+            netwerk::zet_ip(&v.uuid, v.adres.trim(), v.gateway.trim(), v.dns.trim()).map(|()| {
+                log::info!("netwerk: IP-instellingen van {} aangepast", v.uuid);
+                if v.nu_verbinden {
+                    netwerk::verbind_later(v.uuid.clone());
+                }
+            })
+        }
+        "/api/netwerk/verbinden" => {
+            netwerk::verbind_later(v.uuid.clone());
+            Ok(())
+        }
+        "/api/netwerk/verwijder" => netwerk::verwijder(&v.uuid),
+        "/api/netwerk/hotspot" => {
+            if v.aan {
+                netwerk::start_hotspot(
+                    &netwerk::hotspot_naam(&g.config.node.naam),
+                    &g.config.netwerk.hotspot_wachtwoord,
+                )
+            } else {
+                netwerk::stop_hotspot()
+            }
+        }
+        _ => return fout(404, "niet gevonden"),
+    };
+    match resultaat {
+        Ok(()) => als_json(&json!({ "ok": true })),
+        Err(e) => fout(400, &e),
+    }
 }
 
 fn adapters() -> Antwoord {

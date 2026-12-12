@@ -26,11 +26,20 @@ Universes zijn genummerd zoals in Sterklicht: universe 1 = Art-Net 0:0:0.
     verlaat (of na 15 seconden zonder verbinding).
   - *Instellingen*: alles uit het configbestand, ook uitgangen erbij of eraf. Opslaan
     schrijft het bestand op de SD-kaart bij (uitleg blijft staan) en herstart de node.
+  - *Netwerk*: wifi en ethernet met hun IP-adressen, wifi zoeken en toevoegen,
+    per verbinding DHCP of een vast adres (bijv. 2.0.0.10/8 voor Art-Net).
   - *Systeem*: versie, IP, temperatuur, geheugen, logboek, herstarten.
   - Optioneel een wachtwoord (`wachtwoord` onder `[node]`).
 
-Nog niet: wifi en Pi Connect instellen vanuit het configbestand, gevonden worden
-door Sterklicht (ArtPoll). Dat komt in de volgende fases.
+- **Wifi uit het configbestand**: vul `[wifi]` in op de SD-kaart; de node zet het
+  netwerk in de Pi en haalt het wachtwoord daarna uit het bestand.
+- **Noodhotspot**: vindt de node anderhalve minuut geen netwerk, dan maakt hij een
+  eigen wifi-netwerk met zijn naam (wachtwoord standaard `sterklicht`). De
+  webinterface staat dan op `http://10.42.0.1`. Na vijf minuten zonder gebruik
+  probeert hij de bekende netwerken opnieuw.
+
+Nog niet: Pi Connect vanuit het configbestand, gevonden worden door Sterklicht
+(ArtPoll). Dat komt in de volgende fases.
 
 ## Hardware
 

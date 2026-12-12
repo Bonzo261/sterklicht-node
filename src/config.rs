@@ -23,6 +23,10 @@ pub struct Config {
     pub node: Node,
     pub artnet: ArtNet,
     pub web: Web,
+    /// Wifi voor de eerste start; het wachtwoord wordt daarna uit het bestand gehaald.
+    #[serde(skip_serializing)]
+    pub wifi: Wifi,
+    pub netwerk: Netwerk,
     #[serde(rename = "uitgang")]
     pub uitgangen: Vec<Uitgang>,
 }
@@ -33,6 +37,8 @@ impl Default for Config {
             node: Node::default(),
             artnet: ArtNet::default(),
             web: Web::default(),
+            wifi: Wifi::default(),
+            netwerk: Netwerk::default(),
             uitgangen: vec![Uitgang::default()],
         }
     }
@@ -51,6 +57,30 @@ pub struct Node {
 impl Default for Node {
     fn default() -> Self {
         Self { naam: "Sterklicht node".into(), wachtwoord: String::new() }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Wifi {
+    /// Landcode voor de wifi-regels, zoals "NL".
+    pub land: String,
+    pub ssid: String,
+    pub wachtwoord: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Netwerk {
+    /// Eigen wifi-netwerk maken als de node nergens mee verbonden is.
+    pub noodhotspot: bool,
+    /// Wachtwoord van de noodhotspot (8 tot 63 tekens).
+    pub hotspot_wachtwoord: String,
+}
+
+impl Default for Netwerk {
+    fn default() -> Self {
+        Self { noodhotspot: true, hotspot_wachtwoord: "sterklicht".into() }
     }
 }
 
@@ -181,6 +211,9 @@ impl Config {
         if self.node.naam.trim().is_empty() {
             return Err(ConfigFout("de naam van de node is leeg".into()));
         }
+        if !(8..=63).contains(&self.netwerk.hotspot_wachtwoord.len()) {
+            return Err(ConfigFout("het hotspot-wachtwoord moet 8 t/m 63 tekens zijn".into()));
+        }
         if self.node.naam.len() > 63 {
             return Err(ConfigFout("de naam van de node is te lang (hoogstens 63 tekens)".into()));
         }
@@ -271,8 +304,12 @@ mod tests {
     }
 
     #[test]
-    fn wifi_onderdeel_wordt_genegeerd() {
-        assert!(Config::parse("[wifi]\nssid = \"x\"\n").is_ok());
+    fn wifi_onderdeel() {
+        let c = Config::parse("[wifi]\nland = \"NL\"\nssid = \"x\"\nwachtwoord = \"12345678\"\n")
+            .unwrap();
+        assert_eq!(c.wifi.ssid, "x");
+        assert!(c.netwerk.noodhotspot);
+        assert!(Config::parse("[netwerk]\nhotspot_wachtwoord = \"kort\"\n").is_err());
     }
 
     #[test]
