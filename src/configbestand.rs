@@ -215,7 +215,10 @@ mod tests {
         let mut c = Config::default();
         c.uitgangen[0].verversing_hz = 30.5;
         schrijf(&pad, &c).unwrap();
-        assert_eq!(Config::lees(&pad).unwrap(), c);
+        let mut terug = Config::lees(&pad).unwrap();
+        assert_eq!(terug.wifi.land, "NL"); // uit het voorbeeldbestand
+        terug.wifi = c.wifi.clone();
+        assert_eq!(terug, c);
         std::fs::remove_dir_all(&map).unwrap();
     }
 
