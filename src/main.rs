@@ -24,11 +24,11 @@ use uitvoer::Apparaat;
 use universe::{Ontvangst, Toestand, Universe, KANALEN};
 
 const HULP: &str = "\
-sterklicht-node: Art-Net naar DMX via een USB-adapter (uDMX)
+sterklicht-node: Art-Net naar DMX via een USB-adapter (uDMX, M-DMX/NX-DMX)
 
 Gebruik:
   sterklicht-node [--config PAD]      node starten
-  sterklicht-node adapters            aangesloten uDMX-adapters tonen
+  sterklicht-node adapters            aangesloten adapters tonen
   sterklicht-node test [--usb-poort P] KANAAL=WAARDE ...
                                       kanalen direct zetten, bijv. 1=255 2=128
                                       (stop eerst de service)
@@ -67,13 +67,18 @@ fn main() -> ExitCode {
 }
 
 fn toon_adapters() -> Result<(), String> {
-    let lijst = uitvoer::zoek_udmx()?;
+    let lijst = uitvoer::zoek_adapters()?;
     if lijst.is_empty() {
-        println!("Geen uDMX-adapter gevonden.");
+        println!("Geen adapter gevonden.");
     }
     for a in lijst {
+        let soort = match a.soort {
+            Adapter::Udmx => "udmx",
+            Adapter::Mdmx => "mdmx",
+            Adapter::Test => "test",
+        };
         println!(
-            "usb_poort = \"{}\"   {} {} {}",
+            "adapter = \"{soort}\"  usb_poort = \"{}\"   {} {} {}",
             a.usb_poort,
             a.fabrikant,
             a.product,
@@ -83,18 +88,45 @@ fn toon_adapters() -> Result<(), String> {
                 format!("serienummer {}", a.serienummer)
             }
         );
+        if a.soort == Adapter::Mdmx {
+            match a.endpoints() {
+                Ok(eps) => eps.iter().for_each(|e| println!("    {e}")),
+                Err(e) => println!("    endpoints niet te lezen: {e} (probeer met sudo)"),
+            }
+        }
     }
     Ok(())
 }
 
 fn test(args: &[String]) -> Result<(), String> {
     let mut poort = String::new();
+    let mut soort: Option<Adapter> = None;
+    let mut aansluiting = 1u8;
     let mut kanalen = [0u8; KANALEN];
     let mut it = args.iter();
     while let Some(a) = it.next() {
-        if a == "--usb-poort" {
-            poort = it.next().ok_or("--usb-poort zonder waarde")?.clone();
-            continue;
+        match a.as_str() {
+            "--usb-poort" => {
+                poort = it.next().ok_or("--usb-poort zonder waarde")?.clone();
+                continue;
+            }
+            "--adapter" => {
+                soort = Some(match it.next().map(String::as_str) {
+                    Some("udmx") => Adapter::Udmx,
+                    Some("mdmx") => Adapter::Mdmx,
+                    _ => return Err("--adapter: udmx of mdmx".into()),
+                });
+                continue;
+            }
+            "--aansluiting" => {
+                aansluiting = match it.next().map(String::as_str) {
+                    Some("1") => 1,
+                    Some("2") => 2,
+                    _ => return Err("--aansluiting: 1 of 2".into()),
+                };
+                continue;
+            }
+            _ => {}
         }
         let (k, w) = a.split_once('=').ok_or_else(|| format!("'{a}': gebruik KANAAL=WAARDE"))?;
         let k: usize = k.parse().map_err(|_| format!("'{k}' is geen kanaal"))?;
@@ -103,6 +135,30 @@ fn test(args: &[String]) -> Result<(), String> {
             return Err(format!("kanaal {k} bestaat niet (1-512)"));
         }
         kanalen[k - 1] = w;
+    }
+    let soort = match soort {
+        Some(s) => s,
+        None => {
+            let lijst = uitvoer::zoek_adapters()?;
+            if lijst.iter().any(|a| a.soort == Adapter::Udmx) || lijst.is_empty() {
+                Adapter::Udmx
+            } else {
+                Adapter::Mdmx
+            }
+        }
+    };
+    if soort == Adapter::Mdmx {
+        let mut m = uitvoer::Mdmx::open(&poort, aansluiting)?;
+        println!("Stuurt naar {} (40 keer per seconde). Stoppen met Ctrl+C.", m.beschrijving());
+        let mut n = 0u64;
+        loop {
+            m.stuur(&kanalen)?;
+            n += 1;
+            if n.is_multiple_of(200) {
+                println!("{n} blokken verstuurd");
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
     }
     let mut udmx = uitvoer::Udmx::open(&poort)?;
     udmx.stuur(&kanalen)?;
@@ -369,13 +425,15 @@ fn ontvang_lus(socket: &UdpSocket, sloten: &[Uitgangslot], g: &Gedeeld) {
 fn open_apparaat(u: &Uitgang) -> Result<Box<dyn Apparaat>, String> {
     Ok(match u.adapter {
         Adapter::Udmx => Box::new(uitvoer::Udmx::open(&u.usb_poort)?),
+        Adapter::Mdmx => Box::new(uitvoer::Mdmx::open(&u.usb_poort, u.aansluiting)?),
         Adapter::Test => Box::new(uitvoer::TestApparaat::new(u.universe)),
     })
 }
 
 /// Stuurt de universe met vaste verversing naar de adapter. Een uDMX houdt
 /// zelf de laatste stand vast, dus alleen bij een wijziging (en eens per
-/// seconde ter controle) gaat er iets over USB. Valt de adapter weg, dan
+/// seconde ter controle) gaat er iets over USB. Een M-DMX wil een doorlopende
+/// stroom en krijgt elke verversing. Valt de adapter weg, dan
 /// probeert de lus hem elke twee seconden opnieuw te openen.
 fn uitgang_lus(u: Uitgang, universe: Arc<Mutex<Universe>>) {
     let periode = Duration::from_secs_f32(1.0 / u.verversing_hz);
@@ -431,7 +489,10 @@ fn uitgang_lus(u: Uitgang, universe: Arc<Mutex<Universe>>) {
 
         if let Some(a) = apparaat.as_mut() {
             let gewijzigd = vorige.as_ref() != Some(&kanalen);
-            if gewijzigd || start.duration_since(vorige_verzending) >= Duration::from_secs(1) {
+            if gewijzigd
+                || a.doorlopend()
+                || start.duration_since(vorige_verzending) >= Duration::from_secs(1)
+            {
                 match a.stuur(&kanalen) {
                     Ok(()) => {
                         vorige = Some(kanalen);

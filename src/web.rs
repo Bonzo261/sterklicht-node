@@ -433,9 +433,10 @@ fn piconnect_actie(g: &Gedeeld, pad: &str) -> Antwoord {
 }
 
 fn adapters() -> Antwoord {
-    match uitvoer::zoek_udmx() {
+    match uitvoer::zoek_adapters() {
         Ok(lijst) => als_json(&json!({
             "adapters": lijst.iter().map(|a| json!({
+                "soort": a.soort,
                 "usb_poort": a.usb_poort,
                 "naam": format!("{} {}", a.fabrikant, a.product).trim().to_string(),
             })).collect::<Vec<_>>()

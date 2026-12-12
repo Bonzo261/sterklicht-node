@@ -334,11 +334,18 @@ function uitgangVeld(u, i) {
   const uni = el("input", { type: "number", name: "universe", min: 1, max: 32768, value: u.universe, required: true });
   const an = el("span", { class: "hint" }, `Art-Net ${artnet(u.universe)}`);
   uni.addEventListener("input", () => { an.textContent = `Art-Net ${artnet(Number(uni.value))}`; });
+  const soort = el("select", { name: "adapter" }, opties([["udmx", "uDMX"], ["mdmx", "M-DMX / NX-DMX"], ["test", "Test (geen hardware)"]], u.adapter));
+  const aansluiting = el("label", {}, "DMX-aansluiting",
+    el("select", { name: "aansluiting" }, opties([["1", "1"], ["2", "2"]], String(u.aansluiting || 1))));
+  const toon = () => { aansluiting.hidden = soort.value !== "mdmx"; };
+  soort.addEventListener("change", toon);
+  toon();
   return el("fieldset", { class: "uitgang" },
     el("legend", {}, `Uitgang ${i + 1}`),
     el("label", {}, "Universe", uni, an),
-    el("label", {}, "Adapter", el("select", { name: "adapter" }, opties([["udmx", "uDMX"], ["test", "Test (geen hardware)"]], u.adapter))),
+    el("label", {}, "Adapter", soort),
     el("label", {}, "USB-poort", el("select", { name: "usb_poort" }, opties(poorten, u.usb_poort))),
+    aansluiting,
     el("label", {}, "Twee lichttafels", el("select", { name: "merge" }, opties([["htp", "HTP: hoogste wint"], ["ltp", "LTP: laatste wint"]], u.merge))),
     el("label", {}, "Signaal weg", el("select", { name: "failsafe" }, opties([["houden", "Laatste stand houden"], ["blackout", "Blackout"]], u.failsafe))),
     el("label", {}, "Na (s)", el("input", { type: "number", name: "failsafe_na_sec", min: 0, max: 3600, step: "0.5", value: u.failsafe_na_sec })),
@@ -389,10 +396,19 @@ async function laadConfig() {
 }
 
 $("uitgang-erbij").addEventListener("click", () => {
-  const n = document.querySelectorAll("#uitgang-velden fieldset").length;
-  const vrij = staat.adapters[n] ? staat.adapters[n].usb_poort : "";
+  const velden = [...document.querySelectorAll("#uitgang-velden fieldset")];
+  const n = velden.length;
+  const laatste = velden[n - 1];
+  const w = (naam) => laatste && laatste.querySelector(`[name=${naam}]`).value;
+  let nieuw = { adapter: "udmx", usb_poort: "", aansluiting: 1 };
+  if (w("adapter") === "mdmx" && w("aansluiting") === "1") {
+    // Tweede aansluiting van hetzelfde kastje.
+    nieuw = { adapter: "mdmx", usb_poort: w("usb_poort"), aansluiting: 2 };
+  } else if (staat.adapters[n]) {
+    nieuw = { adapter: staat.adapters[n].soort, usb_poort: staat.adapters[n].usb_poort, aansluiting: 1 };
+  }
   $("uitgang-velden").append(uitgangVeld({
-    adapter: "udmx", usb_poort: vrij, universe: n + 1, merge: "htp", failsafe: "houden", failsafe_na_sec: 10, verversing_hz: 40,
+    ...nieuw, universe: n + 1, merge: "htp", failsafe: "houden", failsafe_na_sec: 10, verversing_hz: 40,
   }, n));
 });
 
@@ -402,7 +418,8 @@ $("config-form").addEventListener("submit", async (e) => {
   const uitgangen = [...document.querySelectorAll("#uitgang-velden fieldset")].map((fs) => {
     const v = (n) => fs.querySelector(`[name=${n}]`).value;
     return {
-      adapter: v("adapter"), usb_poort: v("usb_poort"), universe: Number(v("universe")), merge: v("merge"),
+      adapter: v("adapter"), usb_poort: v("usb_poort"), aansluiting: Number(v("aansluiting")),
+      universe: Number(v("universe")), merge: v("merge"),
       failsafe: v("failsafe"), failsafe_na_sec: Number(v("failsafe_na_sec")), verversing_hz: Number(v("verversing_hz")),
     };
   });

@@ -140,6 +140,8 @@ impl Default for ArtNet {
 pub enum Adapter {
     /// uDMX (anyma) en klonen, USB-ID 16c0:05dc.
     Udmx,
+    /// Martin M-DMX en Obsidian NX-DMX (11be:f0aa, 11be:e1aa), twee aansluitingen.
+    Mdmx,
     /// Geen hardware: schrijft af en toe in het logboek wat er uit zou gaan.
     Test,
 }
@@ -169,6 +171,8 @@ pub struct Uitgang {
     /// USB-poort van de adapter, zoals `1-1.3` (zie `sterklicht-node adapters`).
     /// Leeg = de eerste die gevonden wordt. Nodig zodra er twee adapters zijn.
     pub usb_poort: String,
+    /// Alleen M-DMX/NX-DMX: DMX-aansluiting 1 of 2 van het kastje.
+    pub aansluiting: u8,
     /// Universe zoals in Sterklicht: 1 = Art-Net 0:0:0.
     pub universe: u16,
     pub merge: Merge,
@@ -184,6 +188,7 @@ impl Default for Uitgang {
         Self {
             adapter: Adapter::Udmx,
             usb_poort: String::new(),
+            aansluiting: 1,
             universe: 1,
             merge: Merge::Htp,
             failsafe: Failsafe::Houden,
@@ -250,6 +255,9 @@ impl Config {
             if !(1.0..=44.0).contains(&u.verversing_hz) {
                 return Err(ConfigFout(format!("uitgang {nr}: verversing_hz moet 1 t/m 44 zijn")));
             }
+            if u.adapter == Adapter::Mdmx && !(1..=2).contains(&u.aansluiting) {
+                return Err(ConfigFout(format!("uitgang {nr}: aansluiting moet 1 of 2 zijn")));
+            }
             if u.failsafe_na_sec < 0.0 {
                 return Err(ConfigFout(format!("uitgang {nr}: failsafe_na_sec kan niet negatief")));
             }
@@ -265,6 +273,18 @@ impl Config {
                     return Err(ConfigFout(
                         "bij twee uDMX-uitgangen moet elk een eigen usb_poort hebben".into(),
                     ));
+                }
+                let zelfde_kastje = a.usb_poort.is_empty() && b.usb_poort.is_empty()
+                    || crate::uitvoer::zelfde_poort(&a.usb_poort, &b.usb_poort);
+                if a.adapter == Adapter::Mdmx
+                    && b.adapter == Adapter::Mdmx
+                    && zelfde_kastje
+                    && a.aansluiting == b.aansluiting
+                {
+                    return Err(ConfigFout(format!(
+                        "twee uitgangen gebruiken dezelfde M-DMX-aansluiting {}",
+                        a.aansluiting
+                    )));
                 }
             }
         }
@@ -317,6 +337,21 @@ mod tests {
         assert_eq!(c.uitgangen[1].port_address(), 1);
         assert_eq!(c.uitgangen[1].merge, Merge::Ltp);
         assert_eq!(c.uitgangen[1].failsafe, Failsafe::Blackout);
+    }
+
+    #[test]
+    fn mdmx_aansluitingen() {
+        let mut c = Config::default();
+        let mut a = Uitgang { adapter: Adapter::Mdmx, ..Default::default() };
+        let mut b = Uitgang { adapter: Adapter::Mdmx, universe: 2, ..Default::default() };
+        c.uitgangen = vec![a.clone(), b.clone()];
+        assert!(c.controleer().is_err());
+        b.aansluiting = 2;
+        c.uitgangen = vec![a.clone(), b.clone()];
+        assert!(c.controleer().is_ok());
+        a.aansluiting = 3;
+        c.uitgangen = vec![a, b];
+        assert!(c.controleer().is_err());
     }
 
     #[test]

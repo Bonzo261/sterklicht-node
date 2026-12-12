@@ -73,6 +73,7 @@ pub fn bewerk(bestaand: Option<&str>, c: &Config) -> Result<String, String> {
 fn zet_uitgang(t: &mut Table, u: &Uitgang) {
     let adapter = match u.adapter {
         Adapter::Udmx => "udmx",
+        Adapter::Mdmx => "mdmx",
         Adapter::Test => "test",
     };
     let merge = match u.merge {
@@ -85,6 +86,11 @@ fn zet_uitgang(t: &mut Table, u: &Uitgang) {
     };
     zet(t, "adapter", adapter.into());
     zet(t, "usb_poort", u.usb_poort.as_str().into());
+    if u.adapter == Adapter::Mdmx {
+        zet(t, "aansluiting", i64::from(u.aansluiting).into());
+    } else {
+        t.remove("aansluiting");
+    }
     zet(t, "universe", i64::from(u.universe).into());
     zet(t, "merge", merge.into());
     zet(t, "failsafe", failsafe.into());
@@ -200,6 +206,24 @@ mod tests {
         assert!(tekst.contains("universe = 3"));
         assert!(tekst.contains("failsafe_na_sec = 10\n"));
         assert_eq!(Config::parse(&tekst).unwrap(), c);
+    }
+
+    #[test]
+    fn mdmx_met_twee_aansluitingen() {
+        let mut c = Config::parse(VOORBEELD).unwrap();
+        c.uitgangen[0].adapter = Adapter::Mdmx;
+        let tweede =
+            Uitgang { adapter: Adapter::Mdmx, aansluiting: 2, universe: 2, ..Uitgang::default() };
+        c.uitgangen.push(tweede);
+        let tekst = bewerk(None, &c).unwrap();
+        assert!(tekst.contains("adapter = \"mdmx\""));
+        assert!(tekst.contains("aansluiting = 2"));
+        assert_eq!(Config::parse(&tekst).unwrap(), c);
+        c.uitgangen.pop();
+        c.uitgangen[0].adapter = Adapter::Udmx;
+        let terug = bewerk(Some(&tekst), &c).unwrap();
+        assert!(!terug.contains("\naansluiting"));
+        assert_eq!(Config::parse(&terug).unwrap(), c);
     }
 
     #[test]

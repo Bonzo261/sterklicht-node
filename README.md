@@ -55,6 +55,9 @@ Universes zijn genummerd zoals in Sterklicht: universe 1 = Art-Net 0:0:0.
 - Raspberry Pi Zero W (of Zero 2 W, 3, 4, 5).
 - Een **uDMX**-adapter (anyma en klonen, USB-ID `16c0:05dc`). De adapter maakt
   zelf het DMX-signaal, dus de Pi heeft er weinig werk aan.
+- Of een **Martin M-DMX** of **Obsidian NX-DMX** (USB-ID `11be:f0aa` of
+  `11be:e1aa`): twee DMX-aansluitingen in één kastje (`adapter = "mdmx"`).
+  Het kastje kan maar door één programma tegelijk gebruikt worden.
 - Pi Zero W: de adapter gaat via een micro-USB-OTG-verloopje in de poort met
   **USB** (niet PWR).
 
@@ -94,9 +97,10 @@ naar één node sturen werkt betrouwbaarder.
 ## Handige commando's
 
 ```sh
-sterklicht-node adapters            # welke uDMX-adapters zijn er, op welke USB-poort
+sterklicht-node adapters            # welke adapters zijn er, op welke USB-poort
 sudo systemctl stop sterklicht-node
 sterklicht-node test 1=255 2=128    # kanalen direct zetten, zonder lichttafel
+sterklicht-node test 1=255 --adapter mdmx --aansluiting 2   # M-DMX/NX-DMX, tot Ctrl+C
 sudo systemctl start sterklicht-node
 journalctl -u sterklicht-node -f    # meekijken in het logboek
 ```
@@ -106,6 +110,10 @@ journalctl -u sterklicht-node -f    # meekijken in het logboek
 Sluit twee uDMX-adapters aan en kijk met `sterklicht-node adapters` op welke
 USB-poort ze zitten. Maak dan twee blokken `[[uitgang]]` met elk een eigen
 `usb_poort` en `universe`. Zo wisselen de uitgangen niet om na een herstart.
+
+Met een M-DMX of NX-DMX heb je maar één kastje nodig: twee blokken met
+`adapter = "mdmx"`, de ene met `aansluiting = 1` en de andere met
+`aansluiting = 2`.
 
 ## Bouwen
 

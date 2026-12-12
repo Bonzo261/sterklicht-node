@@ -4,12 +4,20 @@
 //! blijft de laatste stand herhalen. De node stuurt de kanalen met één
 //! vendor control transfer: `bRequest` 2 (SetChannelRange), `wValue` = aantal
 //! kanalen, `wIndex` = eerste kanaal (vanaf 0), data = de waarden.
+//!
+//! Martin M-DMX (USB-ID 11be:f0aa) en Obsidian NX-DMX (11be:e1aa): twee
+//! DMX-aansluitingen in één kastje. Per aansluiting gaat een blok van 576
+//! bytes via een bulk-endpoint: twee nullen, dan de 512 kanalen, de rest nul.
+//! Aansluiting 1 is endpoint 0x02, aansluiting 2 endpoint 0x04. Het kastje
+//! verwacht een doorlopende stroom, dus de node blijft steeds versturen.
 
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
-use nusb::transfer::{ControlOut, ControlType, Recipient};
+use nusb::transfer::{Bulk, ControlOut, ControlType, Out, Recipient};
 use nusb::MaybeFuture;
 
+use crate::config::Adapter;
 use crate::universe::KANALEN;
 
 pub const UDMX_VID: u16 = 0x16c0;
@@ -17,14 +25,26 @@ pub const UDMX_PID: u16 = 0x05dc;
 const UDMX_SET_CHANNEL_RANGE: u8 = 2;
 const USB_TIMEOUT: Duration = Duration::from_millis(500);
 
+pub const MDMX_VID: u16 = 0x11be;
+/// Martin M-DMX en Obsidian NX-DMX (lsusb: "NX DMX2").
+pub const MDMX_PIDS: [u16; 2] = [0xf0aa, 0xe1aa];
+const MDMX_BLOK: usize = 576;
+const MDMX_DATA_VANAF: usize = 2;
+const MDMX_TIMEOUT: Duration = Duration::from_millis(250);
+
 pub trait Apparaat: Send {
     fn stuur(&mut self, kanalen: &[u8; KANALEN]) -> Result<(), String>;
     fn beschrijving(&self) -> String;
+    /// Moet elke verversing versturen, ook als er niets veranderde.
+    fn doorlopend(&self) -> bool {
+        false
+    }
 }
 
 /// Een gevonden adapter, voor `sterklicht-node adapters` en om te openen.
 #[derive(Debug, Clone)]
 pub struct GevondenAdapter {
+    pub soort: Adapter,
     pub usb_poort: String,
     pub fabrikant: String,
     pub product: String,
@@ -58,23 +78,80 @@ pub fn zelfde_poort(a: &str, b: &str) -> bool {
     splits(a) == splits(b)
 }
 
-/// Alle aangesloten uDMX-adapters. Andere apparaten met hetzelfde gedeelde
-/// USB-ID worden overgeslagen als hun productnaam bekend is en niet "uDMX" is.
-pub fn zoek_udmx() -> Result<Vec<GevondenAdapter>, String> {
+fn soort_van(d: &nusb::DeviceInfo) -> Option<Adapter> {
+    if d.vendor_id() == UDMX_VID
+        && d.product_id() == UDMX_PID
+        && d.product_string().is_none_or(|p| p.eq_ignore_ascii_case("udmx"))
+    {
+        Some(Adapter::Udmx)
+    } else if d.vendor_id() == MDMX_VID && MDMX_PIDS.contains(&d.product_id()) {
+        Some(Adapter::Mdmx)
+    } else {
+        None
+    }
+}
+
+/// Alle aangesloten adapters die de node kent. Andere apparaten met het
+/// gedeelde uDMX-ID worden overgeslagen als hun productnaam niet "uDMX" is.
+pub fn zoek_adapters() -> Result<Vec<GevondenAdapter>, String> {
     let lijst = nusb::list_devices().wait().map_err(|e| format!("USB-lijst niet te lezen: {e}"))?;
     let mut gevonden: Vec<GevondenAdapter> = lijst
-        .filter(|d| d.vendor_id() == UDMX_VID && d.product_id() == UDMX_PID)
-        .filter(|d| d.product_string().is_none_or(|p| p.eq_ignore_ascii_case("udmx")))
-        .map(|d| GevondenAdapter {
-            usb_poort: usb_poort(&d),
-            fabrikant: d.manufacturer_string().unwrap_or("").to_string(),
-            product: d.product_string().unwrap_or("uDMX").to_string(),
-            serienummer: d.serial_number().unwrap_or("").to_string(),
-            info: d,
+        .filter_map(|d| {
+            let soort = soort_van(&d)?;
+            let standaard = if soort == Adapter::Udmx { "uDMX" } else { "M-DMX" };
+            Some(GevondenAdapter {
+                soort,
+                usb_poort: usb_poort(&d),
+                fabrikant: d.manufacturer_string().unwrap_or("").to_string(),
+                product: d.product_string().unwrap_or(standaard).to_string(),
+                serienummer: d.serial_number().unwrap_or("").to_string(),
+                info: d,
+            })
         })
         .collect();
     gevonden.sort_by(|a, b| a.usb_poort.cmp(&b.usb_poort));
     Ok(gevonden)
+}
+
+/// Kiest de adapter van deze soort op `usb_poort`, of de eerste als die leeg is.
+fn kies(soort: Adapter, usb_poort: &str) -> Result<GevondenAdapter, String> {
+    let naam = if soort == Adapter::Udmx { "uDMX" } else { "M-DMX/NX-DMX" };
+    let lijst = zoek_adapters()?.into_iter().filter(|a| a.soort == soort);
+    let keuze = if usb_poort.is_empty() {
+        lijst.into_iter().next()
+    } else {
+        lijst.into_iter().find(|a| zelfde_poort(&a.usb_poort, usb_poort))
+    };
+    keuze.ok_or_else(|| {
+        if usb_poort.is_empty() {
+            format!("geen {naam}-adapter gevonden")
+        } else {
+            format!("geen {naam}-adapter op USB-poort {usb_poort}")
+        }
+    })
+}
+
+impl GevondenAdapter {
+    /// Endpoints van interface 0, voor `sterklicht-node adapters`.
+    pub fn endpoints(&self) -> Result<Vec<String>, String> {
+        let apparaat = self.info.open().wait().map_err(|e| e.to_string())?;
+        let config = apparaat.active_configuration().map_err(|e| e.to_string())?;
+        let mut uit = Vec::new();
+        for alt in config.interface_alt_settings() {
+            for ep in alt.endpoints() {
+                uit.push(format!(
+                    "interface {} alt {}: endpoint 0x{:02x} {:?} {:?} max {}",
+                    alt.interface_number(),
+                    alt.alternate_setting(),
+                    ep.address(),
+                    ep.direction(),
+                    ep.transfer_type(),
+                    ep.max_packet_size()
+                ));
+            }
+        }
+        Ok(uit)
+    }
 }
 
 pub struct Udmx {
@@ -85,19 +162,7 @@ pub struct Udmx {
 impl Udmx {
     /// Opent de uDMX op `usb_poort`, of de eerste als die leeg is.
     pub fn open(usb_poort: &str) -> Result<Self, String> {
-        let lijst = zoek_udmx()?;
-        let keuze = if usb_poort.is_empty() {
-            lijst.into_iter().next()
-        } else {
-            lijst.into_iter().find(|a| zelfde_poort(&a.usb_poort, usb_poort))
-        };
-        let Some(a) = keuze else {
-            return Err(if usb_poort.is_empty() {
-                "geen uDMX-adapter gevonden".into()
-            } else {
-                format!("geen uDMX-adapter op USB-poort {usb_poort}")
-            });
-        };
+        let a = kies(Adapter::Udmx, usb_poort)?;
         let apparaat = a.info.open().wait().map_err(|e| {
             format!("uDMX op {} niet te openen: {e} (rechten? zie de udev-regel)", a.usb_poort)
         })?;
@@ -125,6 +190,95 @@ impl Apparaat for Udmx {
 
     fn beschrijving(&self) -> String {
         format!("uDMX op USB-poort {}", self.poort)
+    }
+}
+
+/// Geopende M-DMX-kastjes, zodat twee uitgangen (aansluiting 1 en 2) hetzelfde
+/// kastje delen. Valt het kastje weg, dan verdwijnt het hier vanzelf zodra
+/// beide uitgangen het loslaten.
+static MDMX_OPEN: Mutex<Vec<(String, Weak<nusb::Interface>)>> = Mutex::new(Vec::new());
+
+fn mdmx_interface(a: &GevondenAdapter) -> Result<Arc<nusb::Interface>, String> {
+    let mut open = MDMX_OPEN.lock().unwrap();
+    open.retain(|(_, w)| w.strong_count() > 0);
+    if let Some(i) = open.iter().find(|(p, _)| p == &a.usb_poort).and_then(|(_, w)| w.upgrade()) {
+        return Ok(i);
+    }
+    let apparaat = a.info.open().wait().map_err(|e| {
+        format!("M-DMX op {} niet te openen: {e} (rechten? zie de udev-regel)", a.usb_poort)
+    })?;
+    let interface = apparaat
+        .detach_and_claim_interface(0)
+        .wait()
+        .map_err(|e| format!("M-DMX op {}: interface bezet: {e}", a.usb_poort))?;
+    if let Err(e) = interface.set_alt_setting(0).wait() {
+        log::debug!("M-DMX alt setting 0: {e}");
+    }
+    let interface = Arc::new(interface);
+    open.push((a.usb_poort.clone(), Arc::downgrade(&interface)));
+    Ok(interface)
+}
+
+pub struct Mdmx {
+    _interface: Arc<nusb::Interface>,
+    endpoint: nusb::Endpoint<Bulk, Out>,
+    poort: String,
+    aansluiting: u8,
+    product: String,
+}
+
+impl Mdmx {
+    /// Opent aansluiting 1 of 2 van het kastje op `usb_poort` (leeg = het eerste).
+    pub fn open(usb_poort: &str, aansluiting: u8) -> Result<Self, String> {
+        let a = kies(Adapter::Mdmx, usb_poort)?;
+        let interface = mdmx_interface(&a)?;
+        let adres = mdmx_endpoint(aansluiting);
+        let endpoint = interface.endpoint::<Bulk, Out>(adres).map_err(|e| {
+            format!("M-DMX op {}: endpoint 0x{adres:02x} niet te openen: {e}", a.usb_poort)
+        })?;
+        Ok(Self {
+            _interface: interface,
+            endpoint,
+            poort: a.usb_poort,
+            aansluiting,
+            product: a.product,
+        })
+    }
+}
+
+pub fn mdmx_endpoint(aansluiting: u8) -> u8 {
+    if aansluiting == 2 {
+        0x04
+    } else {
+        0x02
+    }
+}
+
+/// Het blok van 576 bytes dat het kastje per aansluiting verwacht.
+pub fn mdmx_blok(kanalen: &[u8; KANALEN]) -> Vec<u8> {
+    let mut blok = vec![0u8; MDMX_BLOK];
+    blok[MDMX_DATA_VANAF..MDMX_DATA_VANAF + KANALEN].copy_from_slice(kanalen);
+    blok
+}
+
+impl Apparaat for Mdmx {
+    fn stuur(&mut self, kanalen: &[u8; KANALEN]) -> Result<(), String> {
+        let klaar = self.endpoint.transfer_blocking(mdmx_blok(kanalen).into(), MDMX_TIMEOUT);
+        klaar.status.map_err(|e| {
+            let _ = self.endpoint.clear_halt().wait();
+            format!("{} op {} aansluiting {}: {e}", self.product, self.poort, self.aansluiting)
+        })
+    }
+
+    fn beschrijving(&self) -> String {
+        format!(
+            "{} op USB-poort {}, DMX-aansluiting {}",
+            self.product, self.poort, self.aansluiting
+        )
+    }
+
+    fn doorlopend(&self) -> bool {
+        true
     }
 }
 
@@ -170,5 +324,19 @@ mod tests {
         assert!(!zelfde_poort("1-1.3", "1-1.4"));
         assert_eq!(normaliseer_bus("001"), "1");
         assert_eq!(normaliseer_bus("000"), "0");
+    }
+
+    #[test]
+    fn mdmx_blok_indeling() {
+        let mut k = [0u8; KANALEN];
+        k[0] = 255;
+        k[511] = 7;
+        let b = mdmx_blok(&k);
+        assert_eq!(b.len(), 576);
+        assert_eq!(&b[..3], &[0, 0, 255]);
+        assert_eq!(b[513], 7);
+        assert!(b[514..].iter().all(|&x| x == 0));
+        assert_eq!(mdmx_endpoint(1), 0x02);
+        assert_eq!(mdmx_endpoint(2), 0x04);
     }
 }

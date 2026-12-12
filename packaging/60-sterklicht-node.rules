@@ -1,3 +1,6 @@
 # uDMX (anyma) USB-DMX-adapter: toegankelijk voor de groep plugdev, zodat
 # sterklicht-node niet als root hoeft te draaien.
 SUBSYSTEM=="usb", ATTR{idVendor}=="16c0", ATTR{idProduct}=="05dc", ATTR{product}=="uDMX", MODE="0660", GROUP="plugdev"
+# Martin M-DMX en Obsidian NX-DMX (twee DMX-aansluitingen per kastje).
+SUBSYSTEM=="usb", ATTR{idVendor}=="11be", ATTR{idProduct}=="f0aa", MODE="0660", GROUP="plugdev"
+SUBSYSTEM=="usb", ATTR{idVendor}=="11be", ATTR{idProduct}=="e1aa", MODE="0660", GROUP="plugdev"

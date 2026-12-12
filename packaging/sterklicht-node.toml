@@ -49,11 +49,14 @@ op_afstand_instellen = true
 
 # Eén blok [[uitgang]] per USB-adapter.
 [[uitgang]]
-# "udmx" voor een uDMX-adapter, "test" om zonder hardware te proberen.
+# "udmx" voor een uDMX-adapter, "mdmx" voor een Martin M-DMX of Obsidian
+# NX-DMX, "test" om zonder hardware te proberen.
 adapter = "udmx"
 # Leeg = de eerste uDMX die gevonden wordt. Met twee adapters vul je hier de
 # poort in die `sterklicht-node adapters` laat zien, bijvoorbeeld "1-1.3".
 usb_poort = ""
+# Alleen bij "mdmx": welke DMX-aansluiting van het kastje (1 of 2).
+# aansluiting = 1
 # Universe zoals in Sterklicht: 1 = Art-Net 0:0:0.
 universe = 1
 # Twee lichttafels tegelijk: "htp" (hoogste wint) of "ltp" (laatste wint).
@@ -68,4 +71,10 @@ verversing_hz = 40
 # [[uitgang]]
 # adapter = "udmx"
 # usb_poort = "1-1.4"
+# universe = 2
+#
+# Of beide aansluitingen van één M-DMX/NX-DMX:
+# [[uitgang]]
+# adapter = "mdmx"
+# aansluiting = 2
 # universe = 2
