@@ -5,6 +5,7 @@ mod artnet_node;
 mod config;
 mod configbestand;
 mod netwerk;
+mod piconnect;
 mod uitvoer;
 mod universe;
 mod web;
@@ -179,6 +180,8 @@ fn start(args: &[String]) -> Result<(), String> {
         let g = gedeeld.clone();
         thread::spawn(move || netwerk::wifi_uit_config(&g));
         netwerk::start_wachter(gedeeld.clone());
+        let g = gedeeld.clone();
+        thread::spawn(move || piconnect::bij_opstarten(&g));
     } else {
         log::info!("geen NetworkManager gevonden; netwerkbeheer staat uit");
     }

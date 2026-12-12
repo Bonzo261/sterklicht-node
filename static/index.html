@@ -142,6 +142,12 @@
         <label>Wachtwoord noodhotspot <input type="text" name="hotspot_wachtwoord" minlength="8" maxlength="63"></label>
         <span class="hint muted small">De hotspot heet zoals de node. Wifi-netwerken en IP-adressen stel je in bij <b>Netwerk</b>.</span>
       </fieldset>
+      <fieldset>
+        <legend>Pi Connect</legend>
+        <label class="row"><input type="checkbox" name="pc_aan"> Pi Connect aan bij het opstarten</label>
+        <label>Gebruiker <input type="text" name="pc_gebruiker" placeholder="eerste gewone gebruiker"></label>
+        <span class="hint muted small">Koppelen en status vind je bij <b>Systeem</b>.</span>
+      </fieldset>
       <div id="uitgang-velden"></div>
       <div class="formbar">
         <button type="button" id="uitgang-erbij">+ Uitgang</button>
@@ -155,13 +161,27 @@
 
 <!-- ========================= SYSTEEM ======================== -->
 <section class="page" id="page-systeem">
-  <div class="card side">
+  <div class="kolom">
+  <div class="card">
     <h2>Systeem</h2>
     <dl class="info" id="systeem-info"></dl>
     <div class="knoppen">
       <button type="button" id="herstart-node">Node herstarten</button>
       <button type="button" class="danger" id="herstart-pi">Pi herstarten</button>
     </div>
+  </div>
+  <div class="card">
+    <div class="cardhead">
+      <h2>Pi Connect</h2>
+      <span class="spacer"></span>
+      <a class="small" href="https://connect.raspberrypi.com" target="_blank" rel="noopener">connect.raspberrypi.com</a>
+    </div>
+    <p class="muted small">Op afstand bij de Pi (remote shell), ook als je niet in hetzelfde netwerk zit.</p>
+    <div id="pc-status"></div>
+    <div id="pc-link" class="banner" hidden></div>
+    <div class="knoppen" id="pc-knoppen"></div>
+    <p class="small" id="pc-melding" hidden></p>
+  </div>
   </div>
   <div class="card grow">
     <div class="cardhead">

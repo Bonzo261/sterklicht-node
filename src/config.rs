@@ -27,6 +27,7 @@ pub struct Config {
     #[serde(skip_serializing)]
     pub wifi: Wifi,
     pub netwerk: Netwerk,
+    pub pi_connect: PiConnect,
     #[serde(rename = "uitgang")]
     pub uitgangen: Vec<Uitgang>,
 }
@@ -39,6 +40,7 @@ impl Default for Config {
             web: Web::default(),
             wifi: Wifi::default(),
             netwerk: Netwerk::default(),
+            pi_connect: PiConnect::default(),
             uitgangen: vec![Uitgang::default()],
         }
     }
@@ -81,6 +83,24 @@ pub struct Netwerk {
 impl Default for Netwerk {
     fn default() -> Self {
         Self { noodhotspot: true, hotspot_wachtwoord: "sterklicht".into() }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PiConnect {
+    /// Pi Connect (met remote shell) aanzetten bij het opstarten.
+    pub aan: bool,
+    /// Gebruiker waaronder Pi Connect draait; leeg = de eerste gewone gebruiker.
+    pub gebruiker: String,
+    /// Eenmalige sleutel (rpuak_…) om zonder inloggen te koppelen.
+    #[serde(skip_serializing)]
+    pub auth_key: String,
+}
+
+impl Default for PiConnect {
+    fn default() -> Self {
+        Self { aan: true, gebruiker: String::new(), auth_key: String::new() }
     }
 }
 

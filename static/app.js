@@ -60,7 +60,7 @@ function kiesTab(tab) {
   for (const b of document.querySelectorAll("#tabs button")) b.classList.toggle("on", b.dataset.tab === tab);
   for (const p of document.querySelectorAll(".page")) p.classList.toggle("active", p.id === `page-${tab}`);
   if (tab === "instellingen") laadConfig();
-  if (tab === "systeem") { laadSysteem(); laadLogboek(); }
+  if (tab === "systeem") { laadSysteem(); laadLogboek(); laadPiConnect(); }
   if (tab === "netwerk") laadNetwerk();
   if (tab === "testen") bouwFaders();
 }
@@ -381,6 +381,8 @@ async function laadConfig() {
   f.poort.value = c.web.poort;
   f.noodhotspot.checked = c.netwerk.noodhotspot;
   f.hotspot_wachtwoord.value = c.netwerk.hotspot_wachtwoord;
+  f.pc_aan.checked = c.pi_connect.aan;
+  f.pc_gebruiker.value = c.pi_connect.gebruiker;
   $("config-pad").textContent = c.pad;
   $("uitgang-velden").replaceChildren(...c.uitgang.map(uitgangVeld));
   melding("");
@@ -411,6 +413,7 @@ $("config-form").addEventListener("submit", async (e) => {
         op_afstand_instellen: f.op_afstand_instellen.checked },
       web: { poort: Number(f.poort.value) },
       netwerk: { noodhotspot: f.noodhotspot.checked, hotspot_wachtwoord: f.hotspot_wachtwoord.value },
+      pi_connect: { aan: f.pc_aan.checked, gebruiker: f.pc_gebruiker.value.trim() },
       uitgang: uitgangen,
     },
   };
@@ -613,6 +616,58 @@ async function laadLogboek() {
 }
 
 $("log-vernieuw").addEventListener("click", laadLogboek);
+
+const PC_VERTALING = {
+  "Signed in": "Gekoppeld", "Subscribed to events": "Verbonden met de dienst",
+  "Screen sharing": "Scherm delen", "Remote shell": "Remote shell",
+};
+const PC_WAARDE = (w) => w.replace(/^yes/, "ja").replace(/^no/, "nee").replace("allowed", "toegestaan")
+  .replace("unavailable", "niet beschikbaar").replace("sessions active", "sessies actief").replace("session active", "sessie actief");
+
+async function laadPiConnect() {
+  let s;
+  try { s = await api("/api/piconnect"); } catch (e) { s = { fout: e.message, regels: [] }; }
+  const st = $("pc-status");
+  const regels = s.regels.map(([k, w]) => [el("dt", {}, PC_VERTALING[k] || k), el("dd", {}, PC_WAARDE(w))]).flat();
+  st.replaceChildren(...[
+    el("div", { class: "groot small" }, el("span", { class: `dot ${s.ingelogd ? "ok" : s.fout ? "bad" : ""}` }),
+      s.ingelogd ? "Gekoppeld" : s.fout ? "Niet beschikbaar" : "Niet gekoppeld",
+      s.gebruiker ? el("span", { class: "muted small" }, ` (gebruiker ${s.gebruiker})`) : null),
+    regels.length ? el("dl", { class: "info" }, regels) : null,
+    s.fout ? el("p", { class: "fout" }, s.fout) : null].filter(Boolean));
+  const link = $("pc-link");
+  link.hidden = !s.inloglink;
+  if (s.inloglink) toonInloglink(s.inloglink);
+  const knop = (tekst, pad, extra = {}) => el("button", { type: "button", ...extra, onclick: async () => {
+    try {
+      const r = await api(`/api/piconnect/${pad}`, {});
+      if (r.link) toonInloglink(r.link);
+      pcMelding("");
+    } catch (e) { pcMelding(e.message, true); }
+    setTimeout(laadPiConnect, 1500);
+  } }, tekst);
+  const shellAan = s.regels.some(([k, w]) => k === "Remote shell" && w.startsWith("allowed"));
+  $("pc-knoppen").replaceChildren(...(s.geinstalleerd ? [
+    s.ingelogd || s.inloglink ? null : knop("Koppelen", "koppelen", { class: "primary" }),
+    s.ingelogd ? knop(shellAan ? "Remote shell uit" : "Remote shell aan", shellAan ? "shell-uit" : "shell-aan") : null,
+    s.ingelogd ? knop("Ontkoppelen", "ontkoppelen", { class: "danger" }) : null,
+  ].filter(Boolean) : []));
+}
+
+function toonInloglink(url) {
+  const link = $("pc-link");
+  link.hidden = false;
+  link.replaceChildren(
+    el("span", {}, "Open deze link, log in met je Raspberry Pi ID en bevestig:"),
+    el("a", { href: url, target: "_blank", rel: "noopener", style: "color:#141414" }, url));
+}
+
+function pcMelding(tekst, isFout = false) {
+  const m = $("pc-melding");
+  m.hidden = !tekst;
+  m.textContent = tekst;
+  m.className = isFout ? "fout" : "small";
+}
 $("herstart-node").addEventListener("click", async () => {
   if (!confirm("Node herstarten? De DMX-uitgang staat een paar seconden stil.")) return;
   await api("/api/herstart", {}).catch(() => {});
@@ -632,4 +687,4 @@ kiesTab(localStorage.getItem("node-tab") || "status");
 pollStatus();
 setInterval(pollStatus, 500);
 setInterval(pollKanalen, 150);
-setInterval(() => { if (staat.tab === "systeem") laadSysteem(); }, 5000);
+setInterval(() => { if (staat.tab === "systeem") { laadSysteem(); laadPiConnect(); } }, 5000);

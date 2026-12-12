@@ -17,7 +17,7 @@ use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::config::Config;
 use crate::universe::{Toestand, KANALEN};
-use crate::{configbestand, netwerk, uitvoer, Gedeeld};
+use crate::{configbestand, netwerk, piconnect, uitvoer, Gedeeld};
 
 const INDEX: &str = include_str!("../static/index.html");
 const CSS: &str = include_str!("../static/app.css");
@@ -117,6 +117,8 @@ fn behandel(mut verzoek: Request, g: &Gedeeld) {
             Err(e) => fout(500, &e),
         },
         (Method::Post, p) if p.starts_with("/api/netwerk/") => netwerk_actie(g, p, &body),
+        (Method::Get, "/api/piconnect") => als_json(&json!(piconnect::status(g))),
+        (Method::Post, p) if p.starts_with("/api/piconnect/") => piconnect_actie(g, p),
         (Method::Get, "/api/systeem") => als_json(&systeem(g)),
         (Method::Get, "/api/logboek") => logboek(),
         (Method::Get, "/sterklicht-node.toml") => match std::fs::read(&g.config_pad) {
@@ -324,6 +326,7 @@ fn bewaar_config(g: &Gedeeld, body: &str) -> Result<(), String> {
     let mut c = v.config;
     c.node.wachtwoord = v.wachtwoord.unwrap_or_else(|| g.config.node.wachtwoord.clone());
     c.wifi = g.config.wifi.clone();
+    c.pi_connect.auth_key = g.config.pi_connect.auth_key.clone();
     c.node.naam = c.node.naam.trim().to_string();
     c.controleer().map_err(|e| e.to_string())?;
     configbestand::schrijf(&g.config_pad, &c)?;
@@ -396,6 +399,27 @@ fn netwerk_actie(g: &Gedeeld, pad: &str, body: &str) -> Antwoord {
     };
     match resultaat {
         Ok(()) => als_json(&json!({ "ok": true })),
+        Err(e) => fout(400, &e),
+    }
+}
+
+fn piconnect_actie(g: &Gedeeld, pad: &str) -> Antwoord {
+    let args: &[&str] = match pad {
+        "/api/piconnect/koppelen" => {
+            return match piconnect::koppelen(g) {
+                Ok(link) => als_json(&json!({ "link": link })),
+                Err(e) => fout(400, &e),
+            }
+        }
+        "/api/piconnect/aan" => &["on"],
+        "/api/piconnect/uit" => &["off"],
+        "/api/piconnect/shell-aan" => &["shell", "on"],
+        "/api/piconnect/shell-uit" => &["shell", "off"],
+        "/api/piconnect/ontkoppelen" => &["signout"],
+        _ => return fout(404, "niet gevonden"),
+    };
+    match piconnect::actie(g, args) {
+        Ok(t) => als_json(&json!({ "ok": true, "uitvoer": t })),
         Err(e) => fout(400, &e),
     }
 }

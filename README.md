@@ -44,7 +44,11 @@ Universes zijn genummerd zoals in Sterklicht: universe 1 = Art-Net 0:0:0.
   universes (ArtAddress); de node slaat dat op in het configbestand. Uitzetten kan
   met `op_afstand_instellen = false` onder `[artnet]`.
 
-Nog niet: Pi Connect vanuit het configbestand.
+- **Pi Connect**: bij de Pi via [connect.raspberrypi.com](https://connect.raspberrypi.com),
+  ook buiten het eigen netwerk (remote shell). Koppelen met één knop in de
+  webinterface (Systeem), of bij de eerste start met een auth key onder
+  `[pi_connect]` in het configbestand. Op Raspberry Pi OS Lite staat
+  `rpi-connect-lite` er al op.
 
 ## Hardware
 

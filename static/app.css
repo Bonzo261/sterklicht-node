@@ -113,6 +113,7 @@ select { -webkit-appearance: none; appearance: none; padding-right: 34px;
 .banner { background: var(--yellow); color: #141414; border-radius: 8px; padding: 10px 12px; font-weight: 600;
   display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .banner button { min-height: 40px; }
+.banner a { word-break: break-all; font-weight: 700; }
 .aansl { display: flex; flex-direction: column; gap: 4px; padding: 10px 0; border-top: 1px solid var(--line); }
 .aansl:first-child { border-top: 0; }
 .aansl .kop { display: flex; align-items: center; gap: 8px; font-weight: 700; }

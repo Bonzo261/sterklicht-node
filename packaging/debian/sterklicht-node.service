@@ -6,12 +6,12 @@ Wants=network-online.target
 [Service]
 ExecStart=/usr/bin/sterklicht-node
 # Draait als root: de webinterface luistert op poort 80, schrijft het
-# configbestand op de bootpartitie en kan de Pi herstarten.
+# configbestand op de bootpartitie, regelt netwerk en Pi Connect en kan de
+# Pi herstarten.
 Restart=always
 RestartSec=2
-ProtectSystem=strict
+ProtectSystem=full
 ReadWritePaths=-/boot/firmware -/boot -/etc
-ProtectHome=yes
 PrivateTmp=yes
 
 [Install]

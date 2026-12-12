@@ -50,6 +50,10 @@ pub fn bewerk(bestaand: Option<&str>, c: &Config) -> Result<String, String> {
     zet(netwerk, "noodhotspot", c.netwerk.noodhotspot.into());
     zet(netwerk, "hotspot_wachtwoord", c.netwerk.hotspot_wachtwoord.as_str().into());
 
+    let pc = tabel(&mut doc, "pi_connect");
+    zet(pc, "aan", c.pi_connect.aan.into());
+    zet(pc, "gebruiker", c.pi_connect.gebruiker.as_str().into());
+
     if !doc.get("uitgang").is_some_and(Item::is_array_of_tables) {
         doc.insert("uitgang", Item::ArrayOfTables(ArrayOfTables::new()));
     }
@@ -126,6 +130,7 @@ pub fn schrijf(pad: &Path, c: &Config) -> Result<(), String> {
     let mut terug = Config::parse(&tekst).map_err(|e| format!("interne fout bij opslaan: {e}"))?;
     // [wifi] wordt hier niet aangeraakt; dat beheert de node zelf.
     terug.wifi = c.wifi.clone();
+    terug.pi_connect.auth_key = c.pi_connect.auth_key.clone();
     if &terug != c {
         return Err("interne fout bij opslaan: bestand komt niet overeen".into());
     }
@@ -153,13 +158,27 @@ pub fn wis_wifi_wachtwoord(pad: &Path) -> Result<(), String> {
 }
 
 fn zonder_wifi_wachtwoord(tekst: &str) -> Result<String, String> {
+    maak_leeg(tekst, "wifi", "wachtwoord", "opgeslagen op de Pi")
+}
+
+/// Haalt de (eenmalige) Pi Connect auth key uit het bestand.
+pub fn wis_auth_key(pad: &Path) -> Result<(), String> {
+    let tekst = std::fs::read_to_string(pad).map_err(|e| e.to_string())?;
+    let nieuw = maak_leeg(&tekst, "pi_connect", "auth_key", "gebruikt")?;
+    if nieuw != tekst {
+        schrijf_tekst(pad, &nieuw)?;
+    }
+    Ok(())
+}
+
+fn maak_leeg(tekst: &str, tabel: &str, sleutel: &str, uitleg: &str) -> Result<String, String> {
     let mut doc: DocumentMut =
         tekst.parse().map_err(|e| format!("configbestand onleesbaar: {e}"))?;
-    if let Some(wifi) = doc.get_mut("wifi").and_then(Item::as_table_mut) {
-        if wifi.get("wachtwoord").and_then(Item::as_str).is_some_and(|w| !w.is_empty()) {
+    if let Some(t) = doc.get_mut(tabel).and_then(Item::as_table_mut) {
+        if t.get(sleutel).and_then(Item::as_str).is_some_and(|w| !w.is_empty()) {
             let mut leeg = Value::from("");
-            leeg.decor_mut().set_suffix("  # opgeslagen op de Pi");
-            wifi.insert("wachtwoord", value(leeg));
+            leeg.decor_mut().set_suffix(format!("  # {uitleg}"));
+            t.insert(sleutel, value(leeg));
         }
     }
     Ok(doc.to_string())

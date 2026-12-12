@@ -28,6 +28,16 @@ wachtwoord = ""
 noodhotspot = true
 hotspot_wachtwoord = "sterklicht"
 
+[pi_connect]
+# Raspberry Pi Connect: via connect.raspberrypi.com bij de Pi, ook buiten het
+# eigen netwerk (remote shell). Koppelen kan in de webinterface (Systeem), of
+# meteen bij de eerste start met een auth key (rpuak_…) die je maakt op
+# connect.raspberrypi.com. De sleutel werkt één keer en wordt daarna hier
+# leeggemaakt.
+aan = true
+gebruiker = ""          # leeg = de eerste gewone gebruiker
+auth_key = ""
+
 [artnet]
 # Op welk IP-adres de node luistert. 0.0.0.0 = alle netwerkkaarten.
 luister_ip = "0.0.0.0"
