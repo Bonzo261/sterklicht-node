@@ -377,6 +377,7 @@ async function laadConfig() {
   f.geen_wachtwoord.closest("label").hidden = !c.heeft_wachtwoord;
   f.luister_ip.value = c.artnet.luister_ip;
   f.bron_timeout_sec.value = c.artnet.bron_timeout_sec;
+  f.op_afstand_instellen.checked = c.artnet.op_afstand_instellen;
   f.poort.value = c.web.poort;
   f.noodhotspot.checked = c.netwerk.noodhotspot;
   f.hotspot_wachtwoord.value = c.netwerk.hotspot_wachtwoord;
@@ -406,7 +407,8 @@ $("config-form").addEventListener("submit", async (e) => {
   const verzoek = {
     config: {
       node: { naam: f.naam.value.trim() },
-      artnet: { luister_ip: f.luister_ip.value.trim(), bron_timeout_sec: Number(f.bron_timeout_sec.value) },
+      artnet: { luister_ip: f.luister_ip.value.trim(), bron_timeout_sec: Number(f.bron_timeout_sec.value),
+        op_afstand_instellen: f.op_afstand_instellen.checked },
       web: { poort: Number(f.poort.value) },
       netwerk: { noodhotspot: f.noodhotspot.checked, hotspot_wachtwoord: f.hotspot_wachtwoord.value },
       uitgang: uitgangen,

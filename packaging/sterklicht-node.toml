@@ -33,6 +33,9 @@ hotspot_wachtwoord = "sterklicht"
 luister_ip = "0.0.0.0"
 # Na zoveel seconden zonder pakketten telt een bron niet meer mee.
 bron_timeout_sec = 10
+# Mag Sterklicht (of een andere lichttafel) de naam en universes van deze
+# node instellen via Art-Net (ArtAddress)? Gevonden worden kan altijd.
+op_afstand_instellen = true
 
 # Eén blok [[uitgang]] per USB-adapter.
 [[uitgang]]

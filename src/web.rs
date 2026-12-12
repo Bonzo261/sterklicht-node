@@ -148,7 +148,7 @@ fn behandel(mut verzoek: Request, g: &Gedeeld) {
 /// De service start opnieuw doordat systemd hem na het stoppen weer opstart.
 fn herstart_node() {
     log::info!("herstart op verzoek van de webinterface");
-    std::process::exit(0);
+    crate::herstart();
 }
 
 fn herstart_pi() {

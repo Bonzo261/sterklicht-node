@@ -1,6 +1,7 @@
 //! Sterklicht node: ontvangt Art-Net en stuurt DMX uit via een USB-adapter.
 
 mod artnet;
+mod artnet_node;
 mod config;
 mod configbestand;
 mod netwerk;
@@ -190,16 +191,142 @@ fn start(args: &[String]) -> Result<(), String> {
         .map_err(|e| format!("kan niet luisteren op {ip}:{}: {e}", artnet::ARTNET_PORT))?;
     socket.set_read_timeout(Some(Duration::from_millis(250))).map_err(|e| e.to_string())?;
     log::info!("luistert naar Art-Net op {ip}:{}", artnet::ARTNET_PORT);
-    ontvang_lus(&socket, &sloten);
+    ontvang_lus(&socket, &sloten, &gedeeld);
     Ok(())
 }
 
-fn ontvang_lus(socket: &UdpSocket, sloten: &[Uitgangslot]) {
+/// Start de node opnieuw met dezelfde opties: het programma vervangt zich
+/// door een verse kopie van zichzelf (sockets gaan dicht, instellingen
+/// worden opnieuw gelezen). Lukt dat niet, dan stopt het en start systemd
+/// het opnieuw.
+pub fn herstart() -> ! {
+    use std::os::unix::process::CommandExt;
+    log::info!("node herstart");
+    if let Ok(exe) = std::env::current_exe() {
+        let pad = exe.to_string_lossy().trim_end_matches(" (deleted)").to_string();
+        let fout = std::process::Command::new(pad).args(std::env::args_os().skip(1)).exec();
+        log::warn!("herstarten via exec lukt niet: {fout}");
+    }
+    std::process::exit(0)
+}
+
+fn uitgang_status(g: &Gedeeld, nu: Instant) -> (Vec<artnet_node::UitgangStatus>, String) {
+    let mut melding = String::new();
+    let status = g
+        .uitgangen
+        .iter()
+        .zip(&g.config.uitgangen)
+        .map(|(u, cfg)| {
+            let u = u.lock().unwrap();
+            let toestand = u.toestand(nu);
+            let test = u.test_actief(nu);
+            if melding.is_empty() {
+                melding = if u.adapter.is_none() {
+                    format!("U{}: geen adapter", cfg.universe)
+                } else if test {
+                    format!("U{}: testen", cfg.universe)
+                } else {
+                    match toestand {
+                        Toestand::Ontvangt => String::new(),
+                        Toestand::Wacht => format!("U{}: wacht op signaal", cfg.universe),
+                        Toestand::Houdt | Toestand::Blackout => {
+                            format!("U{}: signaal weg", cfg.universe)
+                        }
+                    }
+                };
+            }
+            artnet_node::UitgangStatus {
+                actief: test || toestand == Toestand::Ontvangt,
+                merge_actief: u.bronnen.len() > 1,
+            }
+        })
+        .collect();
+    if melding.is_empty() {
+        melding = "Ontvangt Art-Net".into();
+    }
+    (status, melding)
+}
+
+fn stuur_antwoorden(
+    socket: &UdpSocket,
+    naar: SocketAddr,
+    config: &Config,
+    g: &Gedeeld,
+    teller: u16,
+) {
+    let (status, melding) = uitgang_status(g, Instant::now());
+    let antwoorden = artnet_node::bouw_antwoorden(&artnet_node::Antwoordgegevens {
+        config,
+        status: &status,
+        ip: artnet_node::eigen_ip(naar.ip()),
+        mac: artnet_node::mac_adres(),
+        teller,
+        melding: &melding,
+    });
+    let mut doelen = vec![SocketAddr::new(naar.ip(), artnet::ARTNET_PORT)];
+    if naar.port() != artnet::ARTNET_PORT {
+        doelen.push(naar);
+    }
+    for a in &antwoorden {
+        for d in &doelen {
+            if let Err(e) = socket.send_to(a, d) {
+                log::debug!("ArtPollReply naar {d}: {e}");
+            }
+        }
+    }
+}
+
+fn verwerk_address(socket: &UdpSocket, van: SocketAddr, pakket: &[u8], g: &Gedeeld, teller: u16) {
+    if !g.config.artnet.op_afstand_instellen {
+        log::info!("ArtAddress van {} genegeerd (op_afstand_instellen = false)", van.ip());
+        stuur_antwoorden(socket, van, &g.config, g, teller);
+        return;
+    }
+    let Some(nieuw) = artnet_node::pas_address_toe(pakket, &g.config) else {
+        stuur_antwoorden(socket, van, &g.config, g, teller);
+        return;
+    };
+    if let Err(e) = nieuw.controleer() {
+        log::warn!("ArtAddress van {} niet uitgevoerd: {e}", van.ip());
+        stuur_antwoorden(socket, van, &g.config, g, teller);
+        return;
+    }
+    match configbestand::schrijf(&g.config_pad, &nieuw) {
+        Ok(()) => {
+            log::info!(
+                "ingesteld via Art-Net door {}: naam '{}', universes {:?}",
+                van.ip(),
+                nieuw.node.naam,
+                nieuw.uitgangen.iter().map(|u| u.universe).collect::<Vec<_>>()
+            );
+            stuur_antwoorden(socket, van, &nieuw, g, teller);
+            herstart();
+        }
+        Err(e) => {
+            log::warn!("ArtAddress van {}: opslaan mislukt: {e}", van.ip());
+            stuur_antwoorden(socket, van, &g.config, g, teller);
+        }
+    }
+}
+
+fn ontvang_lus(socket: &UdpSocket, sloten: &[Uitgangslot], g: &Gedeeld) {
+    let mut teller: u16 = 0;
     let mut buf = [0u8; 1024];
     let mut geweigerd: HashSet<(IpAddr, u16)> = HashSet::new();
     let mut vorige_opruiming = Instant::now();
     loop {
         if let Ok((n, van)) = socket.recv_from(&mut buf) {
+            match artnet::lees(&buf[..n]) {
+                Some(artnet::Pakket::Poll) => {
+                    teller = teller.wrapping_add(1);
+                    stuur_antwoorden(socket, van, &g.config, g, teller);
+                }
+                Some(artnet::Pakket::Address) => {
+                    teller = teller.wrapping_add(1);
+                    verwerk_address(socket, van, &buf[..n], g, teller);
+                }
+                _ => {}
+            }
             if let Some(artnet::Pakket::Dmx(dmx)) = artnet::lees(&buf[..n]) {
                 let nu = Instant::now();
                 for slot in sloten.iter().filter(|s| s.port_address == dmx.port_address) {

@@ -105,11 +105,13 @@ pub struct ArtNet {
     /// Na zoveel seconden zonder pakketten telt een bron niet meer mee
     /// (Art-Net schrijft 10 seconden voor).
     pub bron_timeout_sec: f32,
+    /// Naam en universes laten instellen vanaf de lichttafel (ArtAddress).
+    pub op_afstand_instellen: bool,
 }
 
 impl Default for ArtNet {
     fn default() -> Self {
-        Self { luister_ip: "0.0.0.0".into(), bron_timeout_sec: 10.0 }
+        Self { luister_ip: "0.0.0.0".into(), bron_timeout_sec: 10.0, op_afstand_instellen: true }
     }
 }
 

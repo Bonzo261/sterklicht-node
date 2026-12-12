@@ -38,8 +38,13 @@ Universes zijn genummerd zoals in Sterklicht: universe 1 = Art-Net 0:0:0.
   webinterface staat dan op `http://10.42.0.1`. Na vijf minuten zonder gebruik
   probeert hij de bekende netwerken opnieuw.
 
-Nog niet: Pi Connect vanuit het configbestand, gevonden worden door Sterklicht
-(ArtPoll). Dat komt in de volgende fases.
+- **Gevonden en ingesteld vanuit Sterklicht**: de node antwoordt op ArtPoll, dus hij
+  staat in Sterklicht bij **Beheer › Netwerk › Art-Net-nodes** met zijn naam, IP,
+  universes en of er DMX uitgaat. Met **Instellen…** verander je daar de naam en de
+  universes (ArtAddress); de node slaat dat op in het configbestand. Uitzetten kan
+  met `op_afstand_instellen = false` onder `[artnet]`.
+
+Nog niet: Pi Connect vanuit het configbestand.
 
 ## Hardware
 

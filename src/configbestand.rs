@@ -41,6 +41,7 @@ pub fn bewerk(bestaand: Option<&str>, c: &Config) -> Result<String, String> {
     let artnet = tabel(&mut doc, "artnet");
     zet(artnet, "luister_ip", c.artnet.luister_ip.as_str().into());
     zet(artnet, "bron_timeout_sec", getal(c.artnet.bron_timeout_sec));
+    zet(artnet, "op_afstand_instellen", c.artnet.op_afstand_instellen.into());
 
     let web = tabel(&mut doc, "web");
     zet(web, "poort", i64::from(c.web.poort).into());
