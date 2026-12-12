@@ -389,7 +389,18 @@ pub fn start_hotspot(ssid: &str, wachtwoord: &str) -> Result<(), String> {
         "password", wachtwoord,
     ])?;
     // Nooit vanzelf opstarten: na een herstart gaat het eigen wifi voor.
-    nmcli(&["connection", "modify", HOTSPOT, "connection.autoconnect", "no"]).map(|_| ())
+    // PMF uit: met de wifi-chip van de Pi kunnen veel telefoons anders niet
+    // verbinden met de hotspot.
+    nmcli(&[
+        "connection",
+        "modify",
+        HOTSPOT,
+        "connection.autoconnect",
+        "no",
+        "802-11-wireless-security.pmf",
+        "disable",
+    ])?;
+    nmcli(&["connection", "up", HOTSPOT]).map(|_| ())
 }
 
 /// Probeert de bekende netwerken één voor één actief. NetworkManager geeft
