@@ -2,8 +2,10 @@
 
 mod artnet;
 mod config;
+mod configbestand;
 mod uitvoer;
 mod universe;
+mod web;
 
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
@@ -104,7 +106,16 @@ fn test(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn lees_config(args: &[String]) -> Result<Config, String> {
+/// Wat de webinterface van de draaiende node nodig heeft.
+pub struct Gedeeld {
+    pub config: Config,
+    /// Waar instellingen worden opgeslagen.
+    pub config_pad: PathBuf,
+    pub uitgangen: Vec<Arc<Mutex<Universe>>>,
+    pub gestart: Instant,
+}
+
+fn lees_config(args: &[String]) -> Result<(Config, PathBuf), String> {
     let pad = match args {
         [] => Config::zoek(),
         [vlag, pad] if vlag == "--config" => Some(PathBuf::from(pad)),
@@ -114,11 +125,11 @@ fn lees_config(args: &[String]) -> Result<Config, String> {
         Some(p) => {
             let c = Config::lees(&p).map_err(|e| e.to_string())?;
             log::info!("instellingen gelezen uit {}", p.display());
-            Ok(c)
+            Ok((c, p))
         }
         None => {
             log::warn!("geen configbestand gevonden, standaard: universe 1 op de eerste uDMX");
-            Ok(Config::default())
+            Ok((Config::default(), configbestand::standaard_pad()))
         }
     }
 }
@@ -129,19 +140,31 @@ struct Uitgangslot {
 }
 
 fn start(args: &[String]) -> Result<(), String> {
-    let config = lees_config(args)?;
+    let (config, config_pad) = lees_config(args)?;
     log::info!("{} (sterklicht-node {})", config.node.naam, env!("CARGO_PKG_VERSION"));
     let bron_timeout = Duration::from_secs_f32(config.artnet.bron_timeout_sec.max(1.0));
 
     let mut sloten = Vec::new();
+    let mut alle = Vec::new();
     for u in &config.uitgangen {
         let universe = Arc::new(Mutex::new(Universe::new(u, bron_timeout)));
         sloten.push(Uitgangslot { port_address: u.port_address(), universe: universe.clone() });
+        alle.push(universe.clone());
         let u = u.clone();
         thread::Builder::new()
             .name(format!("uitgang-{}", u.universe))
             .spawn(move || uitgang_lus(u, universe))
             .map_err(|e| e.to_string())?;
+    }
+
+    let gedeeld = Arc::new(Gedeeld {
+        config: config.clone(),
+        config_pad,
+        uitgangen: alle,
+        gestart: Instant::now(),
+    });
+    if config.web.poort != 0 {
+        web::start(gedeeld.clone())?;
     }
 
     let ip: Ipv4Addr = config.artnet.luister_ip.parse().map_err(|_| "ongeldig luister_ip")?;
@@ -223,11 +246,16 @@ fn uitgang_lus(u: Uitgang, universe: Arc<Mutex<Universe>>) {
             match open_apparaat(&u) {
                 Ok(a) => {
                     log::info!("universe {}: {}", u.universe, a.beschrijving());
+                    let mut uni = universe.lock().unwrap();
+                    uni.adapter = Some(a.beschrijving());
+                    uni.adapter_fout = None;
+                    drop(uni);
                     apparaat = Some(a);
                     fout_gemeld = false;
                     vorige = None;
                 }
                 Err(e) => {
+                    universe.lock().unwrap().adapter_fout = Some(e.clone());
                     if !fout_gemeld {
                         log::warn!("universe {}: {e}; blijft opnieuw proberen", u.universe);
                         fout_gemeld = true;
@@ -259,9 +287,16 @@ fn uitgang_lus(u: Uitgang, universe: Arc<Mutex<Universe>>) {
                     Ok(()) => {
                         vorige = Some(kanalen);
                         vorige_verzending = start;
+                        let mut uni = universe.lock().unwrap();
+                        uni.verstuurd = kanalen;
+                        uni.verzendingen += 1;
                     }
                     Err(e) => {
                         log::warn!("universe {}: {e}; adapter losgekoppeld?", u.universe);
+                        let mut uni = universe.lock().unwrap();
+                        uni.adapter = None;
+                        uni.adapter_fout = Some(e);
+                        drop(uni);
                         apparaat = None;
                         fout_gemeld = true;
                     }

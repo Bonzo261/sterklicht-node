@@ -1,0 +1,485 @@
+"use strict";
+// Webinterface van de Sterklicht node. Geen bibliotheken: de Pi Zero W
+// serveert alleen deze drie bestanden en een paar JSON-adressen.
+
+const $ = (id) => document.getElementById(id);
+const KANALEN = 512;
+
+const staat = {
+  tab: "status",
+  status: null,
+  vorigeStatus: null,
+  verbonden: false,
+  uitgang: { kanalen: 0, testen: 0 },
+  eenheid: localStorage.getItem("node-eenheid") || "pct",
+  vast: false,
+  vorigeKanalen: null,
+  veranderd: new Array(KANALEN).fill(0),
+  test: null,          // Uint8Array(512) als testen loopt
+  testVanaf: 1,
+  config: null,
+  adapters: [],
+};
+
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) if (kid !== null && kid !== undefined) e.append(kid);
+  return e;
+}
+
+async function api(pad, body) {
+  const opties = body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  };
+  const r = await fetch(pad, opties);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.fout || `fout ${r.status}`);
+  return data;
+}
+
+function duur(s) {
+  if (s == null) return "–";
+  const d = Math.floor(s / 86400), u = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60;
+  if (d) return `${d} d ${u} u`;
+  if (u) return `${u} u ${m} min`;
+  if (m) return `${m} min`;
+  return `${s} s`;
+}
+
+/* ---------------------------- tabbladen ---------------------------- */
+
+function kiesTab(tab) {
+  if (staat.tab === "testen" && tab !== "testen" && staat.test) stopTest();
+  staat.tab = tab;
+  localStorage.setItem("node-tab", tab);
+  for (const b of document.querySelectorAll("#tabs button")) b.classList.toggle("on", b.dataset.tab === tab);
+  for (const p of document.querySelectorAll(".page")) p.classList.toggle("active", p.id === `page-${tab}`);
+  if (tab === "instellingen") laadConfig();
+  if (tab === "systeem") { laadSysteem(); laadLogboek(); }
+  if (tab === "testen") bouwFaders();
+}
+
+for (const b of document.querySelectorAll("#tabs button")) b.addEventListener("click", () => kiesTab(b.dataset.tab));
+
+/* ------------------------------ status ----------------------------- */
+
+const TOESTAND = {
+  wacht: ["Wacht op signaal…", ""],
+  ontvangt: ["Ontvangt Art-Net", "ok"],
+  houdt: ["Signaal weg: laatste stand blijft", "bad"],
+  blackout: ["Signaal weg: blackout", "bad"],
+};
+
+async function pollStatus() {
+  try {
+    const s = await api("/api/status");
+    staat.vorigeStatus = staat.status ? { ...staat.status, tijd: staat.statusTijd } : null;
+    staat.status = s;
+    staat.statusTijd = performance.now();
+    staat.verbonden = true;
+  } catch {
+    staat.verbonden = false;
+  }
+  toonVerbinding();
+  if (staat.status) {
+    $("nodename").textContent = staat.status.naam;
+    document.title = `${staat.status.naam} · Sterklicht node`;
+    if (staat.tab === "status") toonStatus();
+    toonUitgangKeuze();
+  }
+}
+
+function toonVerbinding() {
+  const v = $("verbinding");
+  v.replaceChildren();
+  if (!staat.verbonden) {
+    v.append(el("span", {}, el("span", { class: "dot bad" }), "Geen verbinding met de node"));
+    return;
+  }
+  for (const u of staat.status.uitgangen) {
+    const [tekst, kleur] = TOESTAND[u.toestand] || ["?", ""];
+    const k = u.test ? "warn" : (u.adapter ? kleur : "bad");
+    v.append(el("span", { title: tekst }, el("span", { class: `dot ${k}` }), `U${u.universe}`));
+  }
+}
+
+function pakketsPerSeconde(i, ip, pakketten) {
+  const v = staat.vorigeStatus;
+  if (!v || !v.uitgangen[i]) return null;
+  const oud = v.uitgangen[i].bronnen.find((b) => b.ip === ip);
+  if (!oud) return null;
+  const dt = (staat.statusTijd - v.tijd) / 1000;
+  return dt > 0 ? Math.max(0, (pakketten - oud.pakketten) / dt) : null;
+}
+
+function toonStatus() {
+  const s = staat.status;
+  const kaarten = s.uitgangen.map((u, i) => {
+    const [tekst, kleur] = TOESTAND[u.toestand] || ["?", ""];
+    const regels = u.bronnen.map((b) => {
+      const pps = pakketsPerSeconde(i, b.ip, b.pakketten);
+      return el("tr", {},
+        el("td", {}, b.ip),
+        el("td", { class: "num" }, pps == null ? "…" : pps.toFixed(0)),
+        el("td", { class: "num" }, String(b.gemist)),
+        el("td", { class: "num" }, String(b.verkeerde_volgorde)),
+        el("td", { class: "num" }, `${(b.geleden_ms / 1000).toFixed(1)} s`));
+    });
+    const waarschuwingen = [];
+    if (u.bronnen.length > 1) waarschuwingen.push(`Twee bronnen sturen naar deze universe; ze worden samengevoegd (${u.merge.toUpperCase()}).`);
+    for (const b of u.bronnen) {
+      const pps = pakketsPerSeconde(i, b.ip, b.pakketten);
+      if (u.toestand === "ontvangt" && pps != null && pps < 20 && b.geleden_ms < 1500)
+        waarschuwingen.push(`${b.ip} stuurt maar ${pps.toFixed(0)} pakketten per seconde (Sterklicht stuurt er 44). Wifi te druk?`);
+    }
+    return el("div", { class: "card" },
+      el("div", { class: "cardhead" },
+        el("h2", {}, `Universe ${u.universe}`),
+        el("span", { class: "muted small" }, `Art-Net ${u.artnet}`),
+        el("span", { class: "spacer" }),
+        u.test ? el("span", { class: "tag test" }, "TESTEN") : null),
+      el("div", { class: "groot" }, el("span", { class: `dot ${kleur}` }), tekst),
+      el("div", { class: "kenmerken" },
+        el("span", { class: "tag" }, "Merge ", el("b", {}, u.merge.toUpperCase())),
+        el("span", { class: "tag" }, "Failsafe ", el("b", {}, u.failsafe)),
+        el("span", { class: "tag" }, "Naar adapter ", el("b", {}, String(u.verzendingen)), "×")),
+      u.adapter
+        ? el("div", { class: "small" }, el("span", { class: "dot ok" }), u.adapter)
+        : el("div", { class: "fout" }, el("span", { class: "dot bad" }), u.adapter_fout || "Geen adapter"),
+      u.bronnen.length
+        ? el("table", {},
+            el("thead", {}, el("tr", {},
+              el("th", {}, "Bron"), el("th", { class: "num" }, "Pakketten/s"), el("th", { class: "num" }, "Gemist"),
+              el("th", { class: "num" }, "Te laat"), el("th", { class: "num" }, "Laatste"))),
+            el("tbody", {}, regels))
+        : el("p", { class: "empty" }, "Nog geen lichttafel gezien. Kies in Sterklicht bij Beheer › Netwerk ‘Naar één node’ met het IP-adres van deze Pi."),
+      waarschuwingen.map((w) => el("div", { class: "waarschuwing" }, "⚠ ", w)));
+  });
+  $("uitgangen").replaceChildren(...kaarten);
+}
+
+function toonUitgangKeuze() {
+  for (const groep of document.querySelectorAll(".uitgangkeuze")) {
+    const voor = groep.dataset.voor;
+    const uitgangen = staat.status.uitgangen;
+    if (uitgangen.length < 2) { groep.replaceChildren(); continue; }
+    if (groep.childElementCount !== uitgangen.length) {
+      groep.replaceChildren(...uitgangen.map((u, i) => el("button", {
+        type: "button",
+        onclick: () => {
+          if (voor === "testen" && staat.test) stopTest();
+          staat.uitgang[voor] = i;
+          staat.vorigeKanalen = null;
+          toonUitgangKeuze();
+          if (voor === "testen") bouwFaders();
+        },
+      }, `U${u.universe}`)));
+    }
+    [...groep.children].forEach((b, i) => b.classList.toggle("on", i === staat.uitgang[voor]));
+  }
+}
+
+/* ------------------------------ kanalen ---------------------------- */
+
+const cellen = [];
+function bouwGrid() {
+  const grid = $("outgrid");
+  for (let i = 0; i < KANALEN; i++) {
+    const val = el("span", { class: "val" }, "0");
+    const c = el("div", { class: "oc" }, el("span", { class: "ch" }, String(i + 1)), val);
+    cellen.push({ c, val });
+    grid.append(c);
+  }
+}
+
+function fmt(v) {
+  return staat.eenheid === "pct" ? (v === 255 ? "FL" : String(Math.round(v / 2.55))) : String(v);
+}
+
+async function pollKanalen() {
+  if (staat.tab !== "kanalen" || staat.vast || !staat.verbonden) return;
+  let data;
+  try { data = await api(`/api/kanalen?uitgang=${staat.uitgang.kanalen}`); } catch { return; }
+  const nu = performance.now();
+  const vorige = staat.vorigeKanalen;
+  data.kanalen.forEach((v, i) => {
+    if (vorige && vorige[i] !== v) staat.veranderd[i] = nu;
+    const { c, val } = cellen[i];
+    val.textContent = fmt(v);
+    c.style.setProperty("--lvl", `${(v / 255) * 100}%`);
+    c.classList.toggle("on", v > 0);
+    c.classList.toggle("changed", nu - staat.veranderd[i] < 1000);
+  });
+  staat.vorigeKanalen = data.kanalen;
+}
+
+function toonEenheid() {
+  for (const b of document.querySelectorAll("#eenheid button")) b.classList.toggle("on", b.dataset.unit === staat.eenheid);
+}
+for (const b of document.querySelectorAll("#eenheid button")) {
+  b.addEventListener("click", () => {
+    staat.eenheid = b.dataset.unit;
+    localStorage.setItem("node-eenheid", staat.eenheid);
+    staat.vorigeKanalen = null;
+    toonEenheid();
+  });
+}
+$("vastzetten").addEventListener("click", () => {
+  staat.vast = !staat.vast;
+  $("vastzetten").classList.toggle("on", staat.vast);
+  $("vastzetten").textContent = staat.vast ? "Vastgezet" : "Vastzetten";
+});
+
+/* ------------------------------ testen ----------------------------- */
+
+let testWaarden = new Uint8Array(KANALEN);
+let testTimer = null;
+let testVerstuurTimer = null;
+
+function bouwFaders() {
+  const vanaf = Math.min(Math.max(1, staat.testVanaf), KANALEN - 15);
+  staat.testVanaf = vanaf;
+  $("test-vanaf").value = vanaf;
+  const faders = [];
+  for (let k = vanaf; k < vanaf + 16; k++) {
+    const i = k - 1;
+    const val = el("span", { class: "val" }, fmt(testWaarden[i]));
+    const box = el("div", { class: `fader ${testWaarden[i] ? "on" : ""}` });
+    const zet = (v) => {
+      testWaarden[i] = v;
+      schuif.value = v;
+      val.textContent = fmt(v);
+      box.classList.toggle("on", v > 0);
+      verstuurTest();
+    };
+    const schuif = el("input", {
+      type: "range", min: 0, max: 255, value: testWaarden[i], "aria-label": `Kanaal ${k}`,
+      oninput: (e) => zet(Number(e.target.value)),
+    });
+    box.append(el("span", { class: "ch" }, String(k)), val, schuif,
+      el("button", { type: "button", onclick: () => zet(255) }, "Vol"),
+      el("button", { type: "button", onclick: () => zet(0) }, "Uit"));
+    faders.push(box);
+  }
+  $("faders").replaceChildren(...faders);
+  $("test-start").hidden = !!staat.test;
+  $("test-stop").hidden = !staat.test;
+}
+
+function verstuurTest() {
+  if (!staat.test) return;
+  if (testVerstuurTimer) return;
+  // Hoogstens ~20 keer per seconde, zodat de Zero W het bijhoudt.
+  testVerstuurTimer = setTimeout(async () => {
+    testVerstuurTimer = null;
+    try { await api("/api/test", { uitgang: staat.uitgang.testen, kanalen: Array.from(testWaarden) }); } catch {}
+  }, 50);
+}
+
+async function startTest() {
+  try {
+    const huidig = await api(`/api/kanalen?uitgang=${staat.uitgang.testen}`);
+    testWaarden = Uint8Array.from(huidig.kanalen);
+  } catch {}
+  staat.test = true;
+  verstuurTest();
+  clearInterval(testTimer);
+  testTimer = setInterval(verstuurTest, 5000); // houdt de testmodus levend
+  bouwFaders();
+}
+
+function stopTest() {
+  staat.test = null;
+  clearInterval(testTimer);
+  api("/api/test", { uitgang: staat.uitgang.testen, kanalen: null }).catch(() => {});
+  bouwFaders();
+}
+
+$("test-start").addEventListener("click", startTest);
+$("test-stop").addEventListener("click", stopTest);
+$("test-vanaf").addEventListener("change", (e) => { staat.testVanaf = Number(e.target.value) || 1; bouwFaders(); });
+$("test-vorige").addEventListener("click", () => { staat.testVanaf -= 16; bouwFaders(); });
+$("test-volgende").addEventListener("click", () => { staat.testVanaf += 16; bouwFaders(); });
+for (const b of document.querySelectorAll("[data-alles]")) {
+  b.addEventListener("click", async () => {
+    if (!staat.test) await startTest();
+    testWaarden.fill(Number(b.dataset.alles));
+    verstuurTest();
+    bouwFaders();
+  });
+}
+window.addEventListener("pagehide", () => {
+  if (staat.test) navigator.sendBeacon("/api/test", new Blob(
+    [JSON.stringify({ uitgang: staat.uitgang.testen, kanalen: null })], { type: "application/json" }));
+});
+
+/* ---------------------------- instellingen -------------------------- */
+
+const opties = (lijst, gekozen) => lijst.map(([w, t]) => el("option", { value: w, selected: w === gekozen }, t));
+
+function artnet(universe) {
+  const p = Math.max(0, (universe || 1) - 1);
+  return `${p >> 8}:${(p >> 4) & 15}:${p & 15}`;
+}
+
+function uitgangVeld(u, i) {
+  const poorten = [["", "Eerste die gevonden wordt"], ...staat.adapters.map((a) => [a.usb_poort, `${a.usb_poort} · ${a.naam}`])];
+  if (u.usb_poort && !poorten.some(([w]) => w === u.usb_poort)) poorten.push([u.usb_poort, `${u.usb_poort} (niet aangesloten)`]);
+  const uni = el("input", { type: "number", name: "universe", min: 1, max: 32768, value: u.universe, required: true });
+  const an = el("span", { class: "hint" }, `Art-Net ${artnet(u.universe)}`);
+  uni.addEventListener("input", () => { an.textContent = `Art-Net ${artnet(Number(uni.value))}`; });
+  return el("fieldset", { class: "uitgang" },
+    el("legend", {}, `Uitgang ${i + 1}`),
+    el("label", {}, "Universe", uni, an),
+    el("label", {}, "Adapter", el("select", { name: "adapter" }, opties([["udmx", "uDMX"], ["test", "Test (geen hardware)"]], u.adapter))),
+    el("label", {}, "USB-poort", el("select", { name: "usb_poort" }, opties(poorten, u.usb_poort))),
+    el("label", {}, "Twee lichttafels", el("select", { name: "merge" }, opties([["htp", "HTP: hoogste wint"], ["ltp", "LTP: laatste wint"]], u.merge))),
+    el("label", {}, "Signaal weg", el("select", { name: "failsafe" }, opties([["houden", "Laatste stand houden"], ["blackout", "Blackout"]], u.failsafe))),
+    el("label", {}, "Na (s)", el("input", { type: "number", name: "failsafe_na_sec", min: 0, max: 3600, step: "0.5", value: u.failsafe_na_sec })),
+    el("label", {}, "Verversing (Hz)", el("input", { type: "number", name: "verversing_hz", min: 1, max: 44, step: 1, value: u.verversing_hz })),
+    el("button", { type: "button", class: "danger", onclick: (e) => {
+      const velden = document.querySelectorAll("#uitgang-velden fieldset");
+      if (velden.length <= 1) return melding("Er moet minstens één uitgang zijn.", true);
+      e.target.closest("fieldset").remove();
+      hernummer();
+    } }, "Weghalen"));
+}
+
+function hernummer() {
+  document.querySelectorAll("#uitgang-velden legend").forEach((l, i) => { l.textContent = `Uitgang ${i + 1}`; });
+}
+
+function melding(tekst, isFout = false) {
+  const m = $("config-melding");
+  m.textContent = tekst;
+  m.className = isFout ? "fout" : "muted small";
+}
+
+async function laadConfig() {
+  try {
+    const [c, a] = await Promise.all([api("/api/config"), api("/api/adapters")]);
+    staat.config = c;
+    staat.adapters = a.adapters || [];
+  } catch (e) {
+    return melding(`Instellingen niet te laden: ${e.message}`, true);
+  }
+  const c = staat.config, f = $("config-form");
+  f.naam.value = c.node.naam;
+  f.wachtwoord.value = "";
+  f.geen_wachtwoord.checked = false;
+  $("ww-hint").textContent = c.heeft_wachtwoord ? "Er is een wachtwoord ingesteld." : "Nu zonder wachtwoord.";
+  f.geen_wachtwoord.closest("label").hidden = !c.heeft_wachtwoord;
+  f.luister_ip.value = c.artnet.luister_ip;
+  f.bron_timeout_sec.value = c.artnet.bron_timeout_sec;
+  f.poort.value = c.web.poort;
+  $("config-pad").textContent = c.pad;
+  $("uitgang-velden").replaceChildren(...c.uitgang.map(uitgangVeld));
+  melding("");
+}
+
+$("uitgang-erbij").addEventListener("click", () => {
+  const n = document.querySelectorAll("#uitgang-velden fieldset").length;
+  const vrij = staat.adapters[n] ? staat.adapters[n].usb_poort : "";
+  $("uitgang-velden").append(uitgangVeld({
+    adapter: "udmx", usb_poort: vrij, universe: n + 1, merge: "htp", failsafe: "houden", failsafe_na_sec: 10, verversing_hz: 40,
+  }, n));
+});
+
+$("config-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const uitgangen = [...document.querySelectorAll("#uitgang-velden fieldset")].map((fs) => {
+    const v = (n) => fs.querySelector(`[name=${n}]`).value;
+    return {
+      adapter: v("adapter"), usb_poort: v("usb_poort"), universe: Number(v("universe")), merge: v("merge"),
+      failsafe: v("failsafe"), failsafe_na_sec: Number(v("failsafe_na_sec")), verversing_hz: Number(v("verversing_hz")),
+    };
+  });
+  const verzoek = {
+    config: {
+      node: { naam: f.naam.value.trim() },
+      artnet: { luister_ip: f.luister_ip.value.trim(), bron_timeout_sec: Number(f.bron_timeout_sec.value) },
+      web: { poort: Number(f.poort.value) },
+      uitgang: uitgangen,
+    },
+  };
+  if (f.geen_wachtwoord.checked) verzoek.wachtwoord = "";
+  else if (f.wachtwoord.value) verzoek.wachtwoord = f.wachtwoord.value;
+  const nieuwePoort = Number(f.poort.value);
+  try {
+    await api("/api/config", verzoek);
+  } catch (err) {
+    return melding(err.message, true);
+  }
+  melding("Opgeslagen. De node herstart…");
+  if (nieuwePoort !== (Number(location.port) || 80)) {
+    melding(`Opgeslagen. De webinterface komt terug op poort ${nieuwePoort}.`);
+    return;
+  }
+  await wachtOpHerstart();
+  melding("Opgeslagen en herstart.");
+  laadConfig();
+});
+
+async function wachtOpHerstart() {
+  await new Promise((r) => setTimeout(r, 1500));
+  for (let i = 0; i < 30; i++) {
+    try { await api("/api/status"); return; } catch {}
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
+/* ------------------------------ systeem ---------------------------- */
+
+async function laadSysteem() {
+  let s;
+  try { s = await api("/api/systeem"); } catch { return; }
+  const rij = (k, v) => [el("dt", {}, k), el("dd", {}, v ?? "–")];
+  $("systeem-info").replaceChildren(
+    ...rij("Versie", `sterklicht-node ${s.versie}`),
+    ...rij("Model", s.model),
+    ...rij("Hostnaam", s.hostnaam ? `${s.hostnaam}.local` : null),
+    ...rij("IP-adres", s.ip.join(", ")),
+    ...rij("Temperatuur", s.temperatuur_c != null ? `${s.temperatuur_c} °C` : null),
+    ...rij("Belasting", s.belasting),
+    ...rij("Geheugen vrij", s.geheugen_mb ? `${s.geheugen_vrij_mb} van ${s.geheugen_mb} MB` : null),
+    ...rij("Pi aan sinds", duur(s.pi_uptime_s)),
+    ...rij("Node draait", duur(s.node_looptijd_s)),
+    ...rij("Configbestand", s.config_pad));
+}
+
+async function laadLogboek() {
+  try {
+    const r = await fetch("/api/logboek");
+    const pre = $("logboek");
+    pre.textContent = await r.text();
+    pre.scrollTop = pre.scrollHeight;
+  } catch {}
+}
+
+$("log-vernieuw").addEventListener("click", laadLogboek);
+$("herstart-node").addEventListener("click", async () => {
+  if (!confirm("Node herstarten? De DMX-uitgang staat een paar seconden stil.")) return;
+  await api("/api/herstart", {}).catch(() => {});
+  await wachtOpHerstart();
+  laadSysteem(); laadLogboek();
+});
+$("herstart-pi").addEventListener("click", async () => {
+  if (!confirm("De hele Pi herstarten? Dat duurt ongeveer een minuut.")) return;
+  await api("/api/herstart-pi", {}).catch(() => {});
+});
+
+/* ------------------------------- start ----------------------------- */
+
+bouwGrid();
+toonEenheid();
+kiesTab(localStorage.getItem("node-tab") || "status");
+pollStatus();
+setInterval(pollStatus, 500);
+setInterval(pollKanalen, 150);
+setInterval(() => { if (staat.tab === "systeem") laadSysteem(); }, 5000);

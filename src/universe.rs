@@ -53,7 +53,20 @@ pub struct Universe {
     pub bronnen: Vec<Bron>,
     laatste_uitvoer: [u8; KANALEN],
     laatste_pakket: Option<Instant>,
+    /// Testwaarden uit de webinterface; gaan voor Art-Net zolang ze gelden.
+    test: Option<([u8; KANALEN], Instant)>,
+    /// Wat het laatst echt naar de adapter ging.
+    pub verstuurd: [u8; KANALEN],
+    /// Aantal keren dat er DMX naar de adapter ging.
+    pub verzendingen: u64,
+    /// Beschrijving van de geopende adapter, of `None`.
+    pub adapter: Option<String>,
+    /// Laatste foutmelding van de adapter.
+    pub adapter_fout: Option<String>,
 }
+
+/// Zonder verversing vanuit de webinterface stopt de testmodus vanzelf.
+pub const TEST_GELDIG: Duration = Duration::from_secs(15);
 
 impl Universe {
     pub fn new(uitgang: &Uitgang, bron_timeout: Duration) -> Self {
@@ -65,6 +78,11 @@ impl Universe {
             bronnen: Vec::new(),
             laatste_uitvoer: [0; KANALEN],
             laatste_pakket: None,
+            test: None,
+            verstuurd: [0; KANALEN],
+            verzendingen: 0,
+            adapter: None,
+            adapter_fout: None,
         }
     }
 
@@ -143,8 +161,24 @@ impl Universe {
         }
     }
 
+    /// Zet testwaarden (of `None` om te stoppen).
+    pub fn zet_test(&mut self, kanalen: Option<[u8; KANALEN]>, nu: Instant) {
+        self.test = kanalen.map(|k| (k, nu));
+    }
+
+    /// Is de testmodus actief?
+    pub fn test_actief(&self, nu: Instant) -> bool {
+        self.test.is_some_and(|(_, t)| nu.saturating_duration_since(t) < TEST_GELDIG)
+    }
+
     /// De 512 kanalen die nu naar de adapter moeten.
     pub fn uitvoer(&mut self, nu: Instant) -> [u8; KANALEN] {
+        if let Some((kanalen, t)) = self.test {
+            if nu.saturating_duration_since(t) < TEST_GELDIG {
+                return kanalen;
+            }
+            self.test = None;
+        }
         match self.toestand(nu) {
             Toestand::Wacht => return [0; KANALEN],
             Toestand::Blackout => return [0; KANALEN],
@@ -290,6 +324,22 @@ mod tests {
         u.ontvang(ip(1), 13, &[2, 2], nu);
         assert_eq!(u.bronnen[0].gemist, 2);
         assert_eq!(u.bronnen[0].verkeerde_volgorde, 1);
+    }
+
+    #[test]
+    fn testmodus_gaat_voor_en_verloopt() {
+        let mut u = universe(Merge::Htp, Failsafe::Houden);
+        let t0 = Instant::now();
+        u.ontvang(ip(1), 0, &[10, 10], t0);
+        let mut test = [0u8; KANALEN];
+        test[0] = 200;
+        u.zet_test(Some(test), t0);
+        assert!(u.test_actief(t0));
+        assert_eq!(u.uitvoer(t0)[0], 200);
+        let later = t0 + TEST_GELDIG + Duration::from_secs(1);
+        assert!(!u.test_actief(later));
+        u.ontvang(ip(1), 0, &[10, 10], later);
+        assert_eq!(u.uitvoer(later)[0], 10);
     }
 
     #[test]

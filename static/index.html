@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sterklicht node</title>
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <img class="icon" src="/icon.png" alt="">
+    <img class="word" src="/logo.png" alt="Sterklicht">
+    <span class="nodename" id="nodename">node</span>
+  </div>
+  <nav class="tabs" id="tabs" aria-label="Schermen">
+    <button type="button" data-tab="status">Status</button>
+    <button type="button" data-tab="kanalen">Kanalen</button>
+    <button type="button" data-tab="testen">Testen</button>
+    <button type="button" data-tab="instellingen">Instellingen</button>
+    <button type="button" data-tab="systeem">Systeem</button>
+  </nav>
+  <div class="status" id="verbinding"><span><span class="dot"></span>Verbinden…</span></div>
+</header>
+
+<!-- ========================= STATUS ========================= -->
+<section class="page" id="page-status">
+  <div class="cards" id="uitgangen"></div>
+</section>
+
+<!-- ========================= KANALEN ======================== -->
+<section class="page" id="page-kanalen">
+  <div class="card grow">
+    <div class="cardhead">
+      <h2>Kanalen</h2>
+      <span class="muted small">Wat er nu echt naar de adapter gaat.</span>
+      <span class="spacer"></span>
+      <div class="seg2 uitgangkeuze" data-voor="kanalen"></div>
+      <div class="seg2" id="eenheid">
+        <button type="button" data-unit="pct">%</button>
+        <button type="button" data-unit="dmx">0–255</button>
+      </div>
+      <button type="button" id="vastzetten">Vastzetten</button>
+    </div>
+    <div class="outgrid" id="outgrid"></div>
+    <p class="muted small">Een gele rand = net veranderd.</p>
+  </div>
+</section>
+
+<!-- ========================= TESTEN ========================= -->
+<section class="page" id="page-testen">
+  <div class="card grow">
+    <div class="cardhead">
+      <h2>Testen</h2>
+      <span class="muted small">Kanalen zelf zetten, zonder lichttafel. Zolang dit scherm open is gaat testen voor Art-Net.</span>
+      <span class="spacer"></span>
+      <div class="seg2 uitgangkeuze" data-voor="testen"></div>
+    </div>
+    <div class="testbar">
+      <label>Vanaf kanaal <input type="number" id="test-vanaf" min="1" max="497" value="1"></label>
+      <button type="button" id="test-vorige">‹ 16</button>
+      <button type="button" id="test-volgende">16 ›</button>
+      <span class="spacer"></span>
+      <button type="button" data-alles="255">Alles vol</button>
+      <button type="button" data-alles="128">Alles 50%</button>
+      <button type="button" data-alles="0">Alles uit</button>
+      <button type="button" class="primary" id="test-start">Testen starten</button>
+      <button type="button" class="danger" id="test-stop" hidden>Stoppen, terug naar Art-Net</button>
+    </div>
+    <div class="faders" id="faders"></div>
+  </div>
+</section>
+
+<!-- ======================= INSTELLINGEN ===================== -->
+<section class="page" id="page-instellingen">
+  <div class="card grow scroll">
+    <div class="cardhead">
+      <h2>Instellingen</h2>
+      <span class="muted small" id="config-pad"></span>
+      <span class="spacer"></span>
+      <a class="btn" href="/sterklicht-node.toml">Configbestand downloaden</a>
+    </div>
+    <form class="form" id="config-form" autocomplete="off">
+      <fieldset>
+        <legend>Node</legend>
+        <label>Naam <input type="text" name="naam" maxlength="63" required></label>
+        <label>Wachtwoord webinterface
+          <input type="text" name="wachtwoord" placeholder="ongewijzigd laten">
+          <span class="hint" id="ww-hint"></span>
+        </label>
+        <label class="row"><input type="checkbox" name="geen_wachtwoord"> Geen wachtwoord</label>
+      </fieldset>
+      <fieldset>
+        <legend>Art-Net</legend>
+        <label>Luisteren op IP <input type="text" name="luister_ip"></label>
+        <label>Bron vergeten na (s) <input type="number" name="bron_timeout_sec" min="1" max="60" step="1"></label>
+        <label>Poort webinterface <input type="number" name="poort" min="1" max="65535"></label>
+      </fieldset>
+      <div id="uitgang-velden"></div>
+      <div class="formbar">
+        <button type="button" id="uitgang-erbij">+ Uitgang</button>
+        <span class="spacer"></span>
+        <span class="muted small" id="config-melding"></span>
+        <button type="submit" class="primary">Opslaan en herstarten</button>
+      </div>
+    </form>
+  </div>
+</section>
+
+<!-- ========================= SYSTEEM ======================== -->
+<section class="page" id="page-systeem">
+  <div class="card side">
+    <h2>Systeem</h2>
+    <dl class="info" id="systeem-info"></dl>
+    <div class="knoppen">
+      <button type="button" id="herstart-node">Node herstarten</button>
+      <button type="button" class="danger" id="herstart-pi">Pi herstarten</button>
+    </div>
+  </div>
+  <div class="card grow">
+    <div class="cardhead">
+      <h2>Logboek</h2>
+      <span class="spacer"></span>
+      <button type="button" id="log-vernieuw">Vernieuwen</button>
+    </div>
+    <pre class="log" id="logboek"></pre>
+  </div>
+</section>
+
+<script src="/app.js"></script>
+</body>
+</html>

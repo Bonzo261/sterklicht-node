@@ -8,7 +8,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// Plekken waar de node zoekt, in deze volgorde.
 pub const STANDAARD_PADEN: &[&str] = &[
@@ -17,11 +17,12 @@ pub const STANDAARD_PADEN: &[&str] = &[
     "/etc/sterklicht-node.toml",
 ];
 
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Config {
     pub node: Node,
     pub artnet: ArtNet,
+    pub web: Web,
     #[serde(rename = "uitgang")]
     pub uitgangen: Vec<Uitgang>,
 }
@@ -31,25 +32,42 @@ impl Default for Config {
         Self {
             node: Node::default(),
             artnet: ArtNet::default(),
+            web: Web::default(),
             uitgangen: vec![Uitgang::default()],
         }
     }
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Node {
     /// Naam van de node, zoals Sterklicht hem later laat zien.
     pub naam: String,
+    /// Wachtwoord voor de webinterface; leeg = geen wachtwoord.
+    #[serde(skip_serializing)]
+    pub wachtwoord: String,
 }
 
 impl Default for Node {
     fn default() -> Self {
-        Self { naam: "Sterklicht node".into() }
+        Self { naam: "Sterklicht node".into(), wachtwoord: String::new() }
     }
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Web {
+    /// Poort van de webinterface; 0 = uit.
+    pub poort: u16,
+}
+
+impl Default for Web {
+    fn default() -> Self {
+        Self { poort: 80 }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ArtNet {
     /// IP-adres om op te luisteren; standaard alle netwerkkaarten.
@@ -65,7 +83,7 @@ impl Default for ArtNet {
     }
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Adapter {
     /// uDMX (anyma) en klonen, USB-ID 16c0:05dc.
@@ -74,7 +92,7 @@ pub enum Adapter {
     Test,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Merge {
     /// Hoogste waarde per kanaal wint.
@@ -83,7 +101,7 @@ pub enum Merge {
     Ltp,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Failsafe {
     /// Laatste stand blijft staan.
@@ -92,7 +110,7 @@ pub enum Failsafe {
     Blackout,
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Uitgang {
     pub adapter: Adapter,
@@ -159,7 +177,13 @@ impl Config {
         STANDAARD_PADEN.iter().map(PathBuf::from).find(|p| p.is_file())
     }
 
-    fn controleer(&self) -> Result<(), ConfigFout> {
+    pub fn controleer(&self) -> Result<(), ConfigFout> {
+        if self.node.naam.trim().is_empty() {
+            return Err(ConfigFout("de naam van de node is leeg".into()));
+        }
+        if self.node.naam.len() > 63 {
+            return Err(ConfigFout("de naam van de node is te lang (hoogstens 63 tekens)".into()));
+        }
         if self.uitgangen.is_empty() {
             return Err(ConfigFout("er staat geen [[uitgang]] in".into()));
         }
@@ -179,7 +203,9 @@ impl Config {
             for b in &self.uitgangen[i + 1..] {
                 if a.adapter == Adapter::Udmx
                     && b.adapter == Adapter::Udmx
-                    && (a.usb_poort.is_empty() || a.usb_poort == b.usb_poort)
+                    && (a.usb_poort.is_empty()
+                        || b.usb_poort.is_empty()
+                        || crate::uitvoer::zelfde_poort(&a.usb_poort, &b.usb_poort))
                 {
                     return Err(ConfigFout(
                         "bij twee uDMX-uitgangen moet elk een eigen usb_poort hebben".into(),

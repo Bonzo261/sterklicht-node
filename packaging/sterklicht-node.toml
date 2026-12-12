@@ -6,6 +6,13 @@
 
 [node]
 naam = "Sterklicht node"
+# Wachtwoord voor de webinterface (gebruikersnaam maakt niet uit).
+# Weglaten of leeg = geen wachtwoord.
+# wachtwoord = ""
+
+[web]
+# Poort van de webinterface: http://<naam-van-de-pi>.local
+poort = 80
 
 [artnet]
 # Op welk IP-adres de node luistert. 0.0.0.0 = alle netwerkkaarten.

@@ -9,7 +9,7 @@ met twee adapters twee universes uitsturen.
 
 Universes zijn genummerd zoals in Sterklicht: universe 1 = Art-Net 0:0:0.
 
-## Wat het nu kan (fase 1)
+## Wat het kan
 
 - Art-Net (ArtDmx) ontvangen op UDP-poort 6454.
 - Eén of meer uitgangen, elk met een eigen universe en USB-adapter.
@@ -19,9 +19,18 @@ Universes zijn genummerd zoals in Sterklicht: universe 1 = Art-Net 0:0:0.
 - Te laat aangekomen pakketten worden weggegooid; gemiste pakketten worden geteld.
 - Adapter los en weer vast? De node pakt hem binnen twee seconden weer op.
 - Instellingen in één bestand, `sterklicht-node.toml`, op de SD-kaart.
+- **Webinterface** in Sterklicht-stijl op `http://<naam-van-de-pi>.local`:
+  - *Status*: komt er Art-Net binnen, van wie, pakketten per seconde, gemist, adapter.
+  - *Kanalen*: alle 512 kanalen live, in % of 0–255, met een gele rand bij een wijziging.
+  - *Testen*: kanalen zelf zetten zonder lichttafel. Stopt vanzelf als je het scherm
+    verlaat (of na 15 seconden zonder verbinding).
+  - *Instellingen*: alles uit het configbestand, ook uitgangen erbij of eraf. Opslaan
+    schrijft het bestand op de SD-kaart bij (uitleg blijft staan) en herstart de node.
+  - *Systeem*: versie, IP, temperatuur, geheugen, logboek, herstarten.
+  - Optioneel een wachtwoord (`wachtwoord` onder `[node]`).
 
-Nog niet: webinterface, wifi en Pi Connect instellen vanuit het configbestand,
-gevonden worden door Sterklicht (ArtPoll). Dat komt in de volgende fases.
+Nog niet: wifi en Pi Connect instellen vanuit het configbestand, gevonden worden
+door Sterklicht (ArtPoll). Dat komt in de volgende fases.
 
 ## Hardware
 
@@ -45,6 +54,9 @@ gevonden worden door Sterklicht (ArtPoll). Dat komt in de volgende fases.
 
 De installatie zet de service aan, regelt de USB-rechten en zet een voorbeeld
 `sterklicht-node.toml` op de bootpartitie (`/boot/firmware`) als die er nog niet is.
+Open daarna `http://<naam-van-de-pi>.local` (of het IP-adres) in je browser.
+
+Bijwerken gaat op dezelfde manier: nieuw `.deb`-bestand downloaden en `sudo apt install`.
 
 ## Instellen
 
