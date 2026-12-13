@@ -218,27 +218,15 @@ fn mdmx_interface(a: &GevondenAdapter) -> Result<Arc<nusb::Interface>, String> {
     if let Err(e) = interface.set_alt_setting(0).wait() {
         log::debug!("M-DMX alt setting 0: {e}");
     }
-    if mdmx_init_aan() {
-        mdmx_init(&interface);
-    }
+    mdmx_init(&interface);
     let interface = Arc::new(interface);
     open.push((a.usb_poort.clone(), Arc::downgrade(&interface)));
     Ok(interface)
 }
 
-static MDMX_INIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Voor `test --init`: de opstartreeks die Onyx naar het kastje stuurt.
-pub fn zet_mdmx_init(aan: bool) {
-    MDMX_INIT.store(aan, std::sync::atomic::Ordering::Relaxed);
-}
-
-fn mdmx_init_aan() -> bool {
-    MDMX_INIT.load(std::sync::atomic::Ordering::Relaxed)
-}
-
 /// Opstartreeks zoals in een opname van Onyx gezien (vendor requests 1, 0,
-/// 19, 28 en 23). Fouten worden alleen gelogd.
+/// 19, 28 en 23). Zonder deze reeks neemt een vers aangesloten NX-DMX geen
+/// DMX aan. Fouten worden alleen gelogd.
 fn mdmx_init(i: &nusb::Interface) {
     let t = Duration::from_millis(500);
     let lees = |request: u8, index: u16, length: u16| {
@@ -255,7 +243,7 @@ fn mdmx_init(i: &nusb::Interface) {
                 t,
             )
             .wait();
-        println!("  init lees r={request} i=0x{index:04x}: {r:02x?}");
+        log::debug!("M-DMX init lees r={request} i=0x{index:04x}: {r:02x?}");
     };
     let schrijf = |request: u8, value: u16, index: u16| {
         let r = i
@@ -271,7 +259,7 @@ fn mdmx_init(i: &nusb::Interface) {
                 t,
             )
             .wait();
-        println!("  init schrijf r={request} v={value} i=0x{index:04x}: {r:?}");
+        log::debug!("M-DMX init schrijf r={request} v={value} i=0x{index:04x}: {r:?}");
         std::thread::sleep(Duration::from_millis(15));
     };
     let aanzetten = || {

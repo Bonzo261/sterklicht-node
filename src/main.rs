@@ -118,10 +118,7 @@ fn test(args: &[String]) -> Result<(), String> {
                 });
                 continue;
             }
-            "--init" => {
-                uitvoer::zet_mdmx_init(true);
-                continue;
-            }
+            "--init" => continue, // gebeurt nu altijd
             "--aansluiting" => {
                 aansluiting = match it.next().map(String::as_str) {
                     Some("1") => 1,
