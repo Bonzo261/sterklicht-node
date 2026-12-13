@@ -118,6 +118,10 @@ fn test(args: &[String]) -> Result<(), String> {
                 });
                 continue;
             }
+            "--init" => {
+                uitvoer::zet_mdmx_init(true);
+                continue;
+            }
             "--aansluiting" => {
                 aansluiting = match it.next().map(String::as_str) {
                     Some("1") => 1,
@@ -150,12 +154,19 @@ fn test(args: &[String]) -> Result<(), String> {
     if soort == Adapter::Mdmx {
         let mut m = uitvoer::Mdmx::open(&poort, aansluiting)?;
         println!("Stuurt naar {} (40 keer per seconde). Stoppen met Ctrl+C.", m.beschrijving());
-        let mut n = 0u64;
+        let (mut goed, mut fout) = (0u64, 0u64);
         loop {
-            m.stuur(&kanalen)?;
-            n += 1;
-            if n.is_multiple_of(200) {
-                println!("{n} blokken verstuurd");
+            match m.stuur(&kanalen) {
+                Ok(()) => goed += 1,
+                Err(e) => {
+                    fout += 1;
+                    if fout <= 3 || fout.is_multiple_of(50) {
+                        println!("fout {fout}: {e}");
+                    }
+                }
+            }
+            if (goed + fout).is_multiple_of(200) {
+                println!("{goed} blokken verstuurd, {fout} mislukt");
             }
             thread::sleep(Duration::from_millis(25));
         }

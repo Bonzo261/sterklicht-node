@@ -15,7 +15,7 @@
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
-use nusb::transfer::{Bulk, ControlOut, ControlType, Out, Recipient};
+use nusb::transfer::{Bulk, ControlIn, ControlOut, ControlType, Out, Recipient};
 use nusb::MaybeFuture;
 
 use crate::config::Adapter;
@@ -32,7 +32,7 @@ pub const MDMX_PIDS: [u16; 2] = [0xf0aa, 0xe1aa];
 const MDMX_PAKKET: usize = 64;
 const MDMX_KANALEN_PER_PAKKET: usize = 62;
 const MDMX_PAKKETTEN: usize = 9;
-const MDMX_TIMEOUT: Duration = Duration::from_millis(250);
+const MDMX_TIMEOUT: Duration = Duration::from_millis(1000);
 
 pub trait Apparaat: Send {
     fn stuur(&mut self, kanalen: &[u8; KANALEN]) -> Result<(), String>;
@@ -213,9 +213,81 @@ fn mdmx_interface(a: &GevondenAdapter) -> Result<Arc<nusb::Interface>, String> {
         .detach_and_claim_interface(0)
         .wait()
         .map_err(|e| format!("M-DMX op {}: interface bezet: {e}", a.usb_poort))?;
+    // Zet de endpoints in een bekende begintoestand (ook na een eerder
+    // afgebroken programma).
+    if let Err(e) = interface.set_alt_setting(0).wait() {
+        log::debug!("M-DMX alt setting 0: {e}");
+    }
+    if mdmx_init_aan() {
+        mdmx_init(&interface);
+    }
     let interface = Arc::new(interface);
     open.push((a.usb_poort.clone(), Arc::downgrade(&interface)));
     Ok(interface)
+}
+
+static MDMX_INIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Voor `test --init`: de opstartreeks die Onyx naar het kastje stuurt.
+pub fn zet_mdmx_init(aan: bool) {
+    MDMX_INIT.store(aan, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn mdmx_init_aan() -> bool {
+    MDMX_INIT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Opstartreeks zoals in een opname van Onyx gezien (vendor requests 1, 0,
+/// 19, 28 en 23). Fouten worden alleen gelogd.
+fn mdmx_init(i: &nusb::Interface) {
+    let t = Duration::from_millis(500);
+    let lees = |request: u8, index: u16, length: u16| {
+        let r = i
+            .control_in(
+                ControlIn {
+                    control_type: ControlType::Vendor,
+                    recipient: Recipient::Device,
+                    request,
+                    value: 0,
+                    index,
+                    length,
+                },
+                t,
+            )
+            .wait();
+        println!("  init lees r={request} i=0x{index:04x}: {r:02x?}");
+    };
+    let schrijf = |request: u8, value: u16, index: u16| {
+        let r = i
+            .control_out(
+                ControlOut {
+                    control_type: ControlType::Vendor,
+                    recipient: Recipient::Device,
+                    request,
+                    value,
+                    index,
+                    data: &[],
+                },
+                t,
+            )
+            .wait();
+        println!("  init schrijf r={request} v={value} i=0x{index:04x}: {r:?}");
+        std::thread::sleep(Duration::from_millis(15));
+    };
+    let aanzetten = || {
+        schrijf(28, 1, 0);
+        schrijf(28, 1, 1);
+        schrijf(28, 0, 0);
+        schrijf(28, 0, 1);
+    };
+    lees(1, 0, 16);
+    lees(0, 0, 16);
+    lees(19, 0, 1);
+    lees(19, 1, 1);
+    aanzetten();
+    schrijf(23, 0, 0x2000);
+    schrijf(23, 0, 0x2001);
+    aanzetten();
 }
 
 pub struct Mdmx {
