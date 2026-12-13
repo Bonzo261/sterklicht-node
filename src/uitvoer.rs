@@ -9,7 +9,7 @@
 //! DMX-aansluitingen in één kastje. Per aansluiting gaat een blok van 576
 //! bytes via een bulk-endpoint: negen pakketjes van 64 bytes, elk met het
 //! eerste kanaal (vanaf 0, little-endian, 2 bytes) en dan 62 kanalen.
-//! Aansluiting 1 is endpoint 0x02, aansluiting 2 endpoint 0x04. Het kastje
+//! Let op: endpoint 0x04 is DMX-aansluiting 1 op het kastje, 0x02 is aansluiting 2. Het kastje
 //! verwacht een doorlopende stroom, dus de node blijft steeds versturen.
 
 use std::sync::{Arc, Mutex, Weak};
@@ -247,9 +247,9 @@ impl Mdmx {
 
 pub fn mdmx_endpoint(aansluiting: u8) -> u8 {
     if aansluiting == 2 {
-        0x04
-    } else {
         0x02
+    } else {
+        0x04
     }
 }
 
@@ -347,7 +347,7 @@ mod tests {
         assert_eq!(&b[512..514], &[0xf0, 0x01]);
         assert_eq!(b[512 + 2 + 15], 7);
         assert!(b[512 + 2 + 16..].iter().all(|&x| x == 0));
-        assert_eq!(mdmx_endpoint(1), 0x02);
-        assert_eq!(mdmx_endpoint(2), 0x04);
+        assert_eq!(mdmx_endpoint(1), 0x04);
+        assert_eq!(mdmx_endpoint(2), 0x02);
     }
 }
