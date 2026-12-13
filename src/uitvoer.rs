@@ -7,7 +7,8 @@
 //!
 //! Martin M-DMX (USB-ID 11be:f0aa) en Obsidian NX-DMX (11be:e1aa): twee
 //! DMX-aansluitingen in één kastje. Per aansluiting gaat een blok van 576
-//! bytes via een bulk-endpoint: twee nullen, dan de 512 kanalen, de rest nul.
+//! bytes via een bulk-endpoint: negen pakketjes van 64 bytes, elk met het
+//! eerste kanaal (vanaf 0, little-endian, 2 bytes) en dan 62 kanalen.
 //! Aansluiting 1 is endpoint 0x02, aansluiting 2 endpoint 0x04. Het kastje
 //! verwacht een doorlopende stroom, dus de node blijft steeds versturen.
 
@@ -28,8 +29,9 @@ const USB_TIMEOUT: Duration = Duration::from_millis(500);
 pub const MDMX_VID: u16 = 0x11be;
 /// Martin M-DMX en Obsidian NX-DMX (lsusb: "NX DMX2").
 pub const MDMX_PIDS: [u16; 2] = [0xf0aa, 0xe1aa];
-const MDMX_BLOK: usize = 576;
-const MDMX_DATA_VANAF: usize = 2;
+const MDMX_PAKKET: usize = 64;
+const MDMX_KANALEN_PER_PAKKET: usize = 62;
+const MDMX_PAKKETTEN: usize = 9;
 const MDMX_TIMEOUT: Duration = Duration::from_millis(250);
 
 pub trait Apparaat: Send {
@@ -211,9 +213,6 @@ fn mdmx_interface(a: &GevondenAdapter) -> Result<Arc<nusb::Interface>, String> {
         .detach_and_claim_interface(0)
         .wait()
         .map_err(|e| format!("M-DMX op {}: interface bezet: {e}", a.usb_poort))?;
-    if let Err(e) = interface.set_alt_setting(0).wait() {
-        log::debug!("M-DMX alt setting 0: {e}");
-    }
     let interface = Arc::new(interface);
     open.push((a.usb_poort.clone(), Arc::downgrade(&interface)));
     Ok(interface)
@@ -256,8 +255,15 @@ pub fn mdmx_endpoint(aansluiting: u8) -> u8 {
 
 /// Het blok van 576 bytes dat het kastje per aansluiting verwacht.
 pub fn mdmx_blok(kanalen: &[u8; KANALEN]) -> Vec<u8> {
-    let mut blok = vec![0u8; MDMX_BLOK];
-    blok[MDMX_DATA_VANAF..MDMX_DATA_VANAF + KANALEN].copy_from_slice(kanalen);
+    let mut blok = vec![0u8; MDMX_PAKKET * MDMX_PAKKETTEN];
+    for (i, pakket) in blok.chunks_mut(MDMX_PAKKET).enumerate() {
+        let eerste = i * MDMX_KANALEN_PER_PAKKET;
+        pakket[..2].copy_from_slice(&(eerste as u16).to_le_bytes());
+        let tot = (eerste + MDMX_KANALEN_PER_PAKKET).min(KANALEN);
+        if eerste < tot {
+            pakket[2..2 + tot - eerste].copy_from_slice(&kanalen[eerste..tot]);
+        }
+    }
     blok
 }
 
@@ -331,11 +337,16 @@ mod tests {
         let mut k = [0u8; KANALEN];
         k[0] = 255;
         k[511] = 7;
+        k[62] = 9;
         let b = mdmx_blok(&k);
         assert_eq!(b.len(), 576);
         assert_eq!(&b[..3], &[0, 0, 255]);
-        assert_eq!(b[513], 7);
-        assert!(b[514..].iter().all(|&x| x == 0));
+        // Tweede pakket begint bij kanaal 62 (vanaf 0), dus kanaal 63.
+        assert_eq!(&b[64..67], &[62, 0, 9]);
+        // Laatste pakket: eerste kanaal 496 = 0x01F0; kanaal 512 staat op plek 15.
+        assert_eq!(&b[512..514], &[0xf0, 0x01]);
+        assert_eq!(b[512 + 2 + 15], 7);
+        assert!(b[512 + 2 + 16..].iter().all(|&x| x == 0));
         assert_eq!(mdmx_endpoint(1), 0x02);
         assert_eq!(mdmx_endpoint(2), 0x04);
     }
