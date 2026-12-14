@@ -74,6 +74,7 @@ fn zet_uitgang(t: &mut Table, u: &Uitgang) {
     let adapter = match u.adapter {
         Adapter::Udmx => "udmx",
         Adapter::Mdmx => "mdmx",
+        Adapter::Umx2 => "umx2",
         Adapter::Test => "test",
     };
     let merge = match u.merge {
@@ -86,7 +87,7 @@ fn zet_uitgang(t: &mut Table, u: &Uitgang) {
     };
     zet(t, "adapter", adapter.into());
     zet(t, "usb_poort", u.usb_poort.as_str().into());
-    if u.adapter == Adapter::Mdmx {
+    if matches!(u.adapter, Adapter::Mdmx | Adapter::Umx2) {
         zet(t, "aansluiting", i64::from(u.aansluiting).into());
     } else {
         t.remove("aansluiting");

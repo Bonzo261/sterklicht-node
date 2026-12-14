@@ -88,6 +88,9 @@ fn soort_van(d: &nusb::DeviceInfo) -> Option<Adapter> {
         Some(Adapter::Udmx)
     } else if d.vendor_id() == MDMX_VID && MDMX_PIDS.contains(&d.product_id()) {
         Some(Adapter::Mdmx)
+    } else if d.vendor_id() == crate::sandbox::UMX_VID && d.product_id() == crate::sandbox::UMX2_PID
+    {
+        Some(Adapter::Umx2)
     } else {
         None
     }
@@ -100,7 +103,11 @@ pub fn zoek_adapters() -> Result<Vec<GevondenAdapter>, String> {
     let mut gevonden: Vec<GevondenAdapter> = lijst
         .filter_map(|d| {
             let soort = soort_van(&d)?;
-            let standaard = if soort == Adapter::Udmx { "uDMX" } else { "M-DMX" };
+            let standaard = match soort {
+                Adapter::Udmx => "uDMX",
+                Adapter::Umx2 => "SandBox UMX2",
+                _ => "M-DMX",
+            };
             Some(GevondenAdapter {
                 soort,
                 usb_poort: usb_poort(&d),
@@ -116,8 +123,12 @@ pub fn zoek_adapters() -> Result<Vec<GevondenAdapter>, String> {
 }
 
 /// Kiest de adapter van deze soort op `usb_poort`, of de eerste als die leeg is.
-fn kies(soort: Adapter, usb_poort: &str) -> Result<GevondenAdapter, String> {
-    let naam = if soort == Adapter::Udmx { "uDMX" } else { "M-DMX/NX-DMX" };
+pub fn kies_adapter(soort: Adapter, usb_poort: &str) -> Result<GevondenAdapter, String> {
+    let naam = match soort {
+        Adapter::Udmx => "uDMX",
+        Adapter::Umx2 => "UMX2",
+        _ => "M-DMX/NX-DMX",
+    };
     let lijst = zoek_adapters()?.into_iter().filter(|a| a.soort == soort);
     let keuze = if usb_poort.is_empty() {
         lijst.into_iter().next()
@@ -134,6 +145,10 @@ fn kies(soort: Adapter, usb_poort: &str) -> Result<GevondenAdapter, String> {
 }
 
 impl GevondenAdapter {
+    pub fn info(&self) -> &nusb::DeviceInfo {
+        &self.info
+    }
+
     /// Endpoints van interface 0, voor `sterklicht-node adapters`.
     pub fn endpoints(&self) -> Result<Vec<String>, String> {
         let apparaat = self.info.open().wait().map_err(|e| e.to_string())?;
@@ -164,7 +179,7 @@ pub struct Udmx {
 impl Udmx {
     /// Opent de uDMX op `usb_poort`, of de eerste als die leeg is.
     pub fn open(usb_poort: &str) -> Result<Self, String> {
-        let a = kies(Adapter::Udmx, usb_poort)?;
+        let a = kies_adapter(Adapter::Udmx, usb_poort)?;
         let apparaat = a.info.open().wait().map_err(|e| {
             format!("uDMX op {} niet te openen: {e} (rechten? zie de udev-regel)", a.usb_poort)
         })?;
@@ -289,7 +304,7 @@ pub struct Mdmx {
 impl Mdmx {
     /// Opent aansluiting 1 of 2 van het kastje op `usb_poort` (leeg = het eerste).
     pub fn open(usb_poort: &str, aansluiting: u8) -> Result<Self, String> {
-        let a = kies(Adapter::Mdmx, usb_poort)?;
+        let a = kies_adapter(Adapter::Mdmx, usb_poort)?;
         let interface = mdmx_interface(&a)?;
         let adres = mdmx_endpoint(aansluiting);
         let endpoint = interface.endpoint::<Bulk, Out>(adres).map_err(|e| {

@@ -4,3 +4,5 @@ SUBSYSTEM=="usb", ATTR{idVendor}=="16c0", ATTR{idProduct}=="05dc", ATTR{product}
 # Martin M-DMX en Obsidian NX-DMX (twee DMX-aansluitingen per kastje).
 SUBSYSTEM=="usb", ATTR{idVendor}=="11be", ATTR{idProduct}=="f0aa", MODE="0660", GROUP="plugdev"
 SUBSYSTEM=="usb", ATTR{idVendor}=="11be", ATTR{idProduct}=="e1aa", MODE="0660", GROUP="plugdev"
+# SandBox UMX2 (Sand Network Systems).
+SUBSYSTEM=="usb", ATTR{idVendor}=="0547", ATTR{idProduct}=="535a", MODE="0660", GROUP="plugdev"

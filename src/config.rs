@@ -142,6 +142,8 @@ pub enum Adapter {
     Udmx,
     /// Martin M-DMX en Obsidian NX-DMX (11be:f0aa, 11be:e1aa), twee aansluitingen.
     Mdmx,
+    /// SandBox UMX2 (0547:535a), twee aansluitingen; firmware sbumx2.bix nodig.
+    Umx2,
     /// Geen hardware: schrijft af en toe in het logboek wat er uit zou gaan.
     Test,
 }
@@ -255,7 +257,9 @@ impl Config {
             if !(1.0..=44.0).contains(&u.verversing_hz) {
                 return Err(ConfigFout(format!("uitgang {nr}: verversing_hz moet 1 t/m 44 zijn")));
             }
-            if u.adapter == Adapter::Mdmx && !(1..=2).contains(&u.aansluiting) {
+            if matches!(u.adapter, Adapter::Mdmx | Adapter::Umx2)
+                && !(1..=2).contains(&u.aansluiting)
+            {
                 return Err(ConfigFout(format!("uitgang {nr}: aansluiting moet 1 of 2 zijn")));
             }
             if u.failsafe_na_sec < 0.0 {
@@ -276,13 +280,13 @@ impl Config {
                 }
                 let zelfde_kastje = a.usb_poort.is_empty() && b.usb_poort.is_empty()
                     || crate::uitvoer::zelfde_poort(&a.usb_poort, &b.usb_poort);
-                if a.adapter == Adapter::Mdmx
-                    && b.adapter == Adapter::Mdmx
+                if matches!(a.adapter, Adapter::Mdmx | Adapter::Umx2)
+                    && a.adapter == b.adapter
                     && zelfde_kastje
                     && a.aansluiting == b.aansluiting
                 {
                     return Err(ConfigFout(format!(
-                        "twee uitgangen gebruiken dezelfde M-DMX-aansluiting {}",
+                        "twee uitgangen gebruiken dezelfde aansluiting {} van hetzelfde kastje",
                         a.aansluiting
                     )));
                 }

@@ -334,10 +334,10 @@ function uitgangVeld(u, i) {
   const uni = el("input", { type: "number", name: "universe", min: 1, max: 32768, value: u.universe, required: true });
   const an = el("span", { class: "hint" }, `Art-Net ${artnet(u.universe)}`);
   uni.addEventListener("input", () => { an.textContent = `Art-Net ${artnet(Number(uni.value))}`; });
-  const soort = el("select", { name: "adapter" }, opties([["udmx", "uDMX"], ["mdmx", "M-DMX / NX-DMX"], ["test", "Test (geen hardware)"]], u.adapter));
+  const soort = el("select", { name: "adapter" }, opties([["udmx", "uDMX"], ["mdmx", "M-DMX / NX-DMX"], ["umx2", "SandBox UMX2"], ["test", "Test (geen hardware)"]], u.adapter));
   const aansluiting = el("label", {}, "DMX-aansluiting",
     el("select", { name: "aansluiting" }, opties([["1", "1"], ["2", "2"]], String(u.aansluiting || 1))));
-  const toon = () => { aansluiting.hidden = soort.value !== "mdmx"; };
+  const toon = () => { aansluiting.hidden = !["mdmx", "umx2"].includes(soort.value); };
   soort.addEventListener("change", toon);
   toon();
   return el("fieldset", { class: "uitgang" },
@@ -401,9 +401,9 @@ $("uitgang-erbij").addEventListener("click", () => {
   const laatste = velden[n - 1];
   const w = (naam) => laatste && laatste.querySelector(`[name=${naam}]`).value;
   let nieuw = { adapter: "udmx", usb_poort: "", aansluiting: 1 };
-  if (w("adapter") === "mdmx" && w("aansluiting") === "1") {
+  if (["mdmx", "umx2"].includes(w("adapter")) && w("aansluiting") === "1") {
     // Tweede aansluiting van hetzelfde kastje.
-    nieuw = { adapter: "mdmx", usb_poort: w("usb_poort"), aansluiting: 2 };
+    nieuw = { adapter: w("adapter"), usb_poort: w("usb_poort"), aansluiting: 2 };
   } else if (staat.adapters[n]) {
     nieuw = { adapter: staat.adapters[n].soort, usb_poort: staat.adapters[n].usb_poort, aansluiting: 1 };
   }

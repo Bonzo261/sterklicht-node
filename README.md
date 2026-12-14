@@ -58,6 +58,11 @@ Universes zijn genummerd zoals in Sterklicht: universe 1 = Art-Net 0:0:0.
 - Of een **Martin M-DMX** of **Obsidian NX-DMX** (USB-ID `11be:f0aa` of
   `11be:e1aa`): twee DMX-aansluitingen in één kastje (`adapter = "mdmx"`).
   Het kastje kan maar door één programma tegelijk gebruikt worden.
+- Of een **SandBox UMX2** (Sand Network Systems, USB-ID `0547:535a`): ook twee
+  aansluitingen (`adapter = "umx2"`). Dit kastje heeft geen eigen programma;
+  de node laadt bij het opstarten de firmware van Sand erin. Zet daarvoor
+  `sbumx2.bix` uit de SandNet-installatie op de bootpartitie, naast
+  `sterklicht-node.toml`. Dat bestand is van Sand en zit niet in dit pakket.
 - Pi Zero W: de adapter gaat via een micro-USB-OTG-verloopje in de poort met
   **USB** (niet PWR).
 
@@ -101,6 +106,7 @@ sterklicht-node adapters            # welke adapters zijn er, op welke USB-poort
 sudo systemctl stop sterklicht-node
 sterklicht-node test 1=255 2=128    # kanalen direct zetten, zonder lichttafel
 sterklicht-node test 1=255 --adapter mdmx --aansluiting 2   # M-DMX/NX-DMX, tot Ctrl+C
+sterklicht-node test 1=255 --adapter umx2 --firmware sbumx2.bix   # SandBox UMX2
 sudo systemctl start sterklicht-node
 journalctl -u sterklicht-node -f    # meekijken in het logboek
 ```

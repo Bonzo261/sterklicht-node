@@ -7,6 +7,7 @@ mod config;
 mod configbestand;
 mod netwerk;
 mod piconnect;
+mod sandbox;
 mod uitvoer;
 mod universe;
 mod web;
@@ -24,7 +25,7 @@ use uitvoer::Apparaat;
 use universe::{Ontvangst, Toestand, Universe, KANALEN};
 
 const HULP: &str = "\
-sterklicht-node: Art-Net naar DMX via een USB-adapter (uDMX, M-DMX/NX-DMX)
+sterklicht-node: Art-Net naar DMX via een USB-adapter (uDMX, M-DMX/NX-DMX, SandBox UMX2)
 
 Gebruik:
   sterklicht-node [--config PAD]      node starten
@@ -75,6 +76,7 @@ fn toon_adapters() -> Result<(), String> {
         let soort = match a.soort {
             Adapter::Udmx => "udmx",
             Adapter::Mdmx => "mdmx",
+            Adapter::Umx2 => "umx2",
             Adapter::Test => "test",
         };
         println!(
@@ -88,7 +90,7 @@ fn toon_adapters() -> Result<(), String> {
                 format!("serienummer {}", a.serienummer)
             }
         );
-        if a.soort == Adapter::Mdmx {
+        if matches!(a.soort, Adapter::Mdmx | Adapter::Umx2) {
             match a.endpoints() {
                 Ok(eps) => eps.iter().for_each(|e| println!("    {e}")),
                 Err(e) => println!("    endpoints niet te lezen: {e} (probeer met sudo)"),
@@ -114,11 +116,16 @@ fn test(args: &[String]) -> Result<(), String> {
                 soort = Some(match it.next().map(String::as_str) {
                     Some("udmx") => Adapter::Udmx,
                     Some("mdmx") => Adapter::Mdmx,
-                    _ => return Err("--adapter: udmx of mdmx".into()),
+                    Some("umx2") => Adapter::Umx2,
+                    _ => return Err("--adapter: udmx, mdmx of umx2".into()),
                 });
                 continue;
             }
             "--init" => continue, // gebeurt nu altijd
+            "--firmware" => {
+                sandbox::zet_firmware_bestand(it.next().ok_or("--firmware zonder bestand")?.into());
+                continue;
+            }
             "--aansluiting" => {
                 aansluiting = match it.next().map(String::as_str) {
                     Some("1") => 1,
@@ -141,15 +148,15 @@ fn test(args: &[String]) -> Result<(), String> {
         Some(s) => s,
         None => {
             let lijst = uitvoer::zoek_adapters()?;
-            if lijst.iter().any(|a| a.soort == Adapter::Udmx) || lijst.is_empty() {
-                Adapter::Udmx
-            } else {
-                Adapter::Mdmx
-            }
+            lijst.first().map(|a| a.soort).unwrap_or(Adapter::Udmx)
         }
     };
-    if soort == Adapter::Mdmx {
-        let mut m = uitvoer::Mdmx::open(&poort, aansluiting)?;
+    if matches!(soort, Adapter::Mdmx | Adapter::Umx2) {
+        let mut m: Box<dyn Apparaat> = if soort == Adapter::Umx2 {
+            Box::new(sandbox::Umx2::open(&poort, aansluiting)?)
+        } else {
+            Box::new(uitvoer::Mdmx::open(&poort, aansluiting)?)
+        };
         println!("Stuurt naar {} (40 keer per seconde). Stoppen met Ctrl+C.", m.beschrijving());
         let (mut goed, mut fout) = (0u64, 0u64);
         loop {
@@ -217,6 +224,9 @@ struct Uitgangslot {
 
 fn start(args: &[String]) -> Result<(), String> {
     let (config, config_pad) = lees_config(args)?;
+    if let Some(map) = config_pad.parent() {
+        sandbox::zet_firmware_mappen(vec![map.to_path_buf()]);
+    }
     log::info!("{} (sterklicht-node {})", config.node.naam, env!("CARGO_PKG_VERSION"));
     let bron_timeout = Duration::from_secs_f32(config.artnet.bron_timeout_sec.max(1.0));
 
@@ -434,6 +444,7 @@ fn open_apparaat(u: &Uitgang) -> Result<Box<dyn Apparaat>, String> {
     Ok(match u.adapter {
         Adapter::Udmx => Box::new(uitvoer::Udmx::open(&u.usb_poort)?),
         Adapter::Mdmx => Box::new(uitvoer::Mdmx::open(&u.usb_poort, u.aansluiting)?),
+        Adapter::Umx2 => Box::new(sandbox::Umx2::open(&u.usb_poort, u.aansluiting)?),
         Adapter::Test => Box::new(uitvoer::TestApparaat::new(u.universe)),
     })
 }
