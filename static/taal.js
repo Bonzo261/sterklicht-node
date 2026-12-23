@@ -52,8 +52,8 @@ const EN = {
 
   // Kanalen
   "Wat er nu echt naar de adapter gaat.": "What is really going to the adapter right now.",
-  "Vastzetten": "Freeze",
-  "Vastgezet": "Frozen",
+  "Vastzetten": "Hold",
+  "Vastgezet": "On hold",
   "Een gele rand = net veranderd.": "A yellow outline = just changed.",
 
   // Testen
