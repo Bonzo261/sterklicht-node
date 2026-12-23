@@ -1,4 +1,4 @@
-//! Sterklicht node: ontvangt Art-Net en stuurt DMX uit via een USB-adapter.
+//! Sterklicht node: ontvangt Art-Net en sACN en stuurt DMX uit via een USB-adapter.
 
 mod artnet;
 mod artnet_node;
@@ -7,6 +7,7 @@ mod config;
 mod configbestand;
 mod netwerk;
 mod piconnect;
+mod sacn;
 mod sandbox;
 mod uitvoer;
 mod universe;
@@ -25,7 +26,7 @@ use uitvoer::Apparaat;
 use universe::{Ontvangst, Toestand, Universe, KANALEN};
 
 const HULP: &str = "\
-sterklicht-node: Art-Net naar DMX via een USB-adapter (uDMX, M-DMX/NX-DMX, SandBox UMX2)
+sterklicht-node: Art-Net en sACN naar DMX via een USB-adapter (uDMX, M-DMX/NX-DMX, SandBox UMX2)
 
 Gebruik:
   sterklicht-node [--config PAD]      node starten
@@ -190,6 +191,8 @@ pub struct Gedeeld {
     pub gestart: Instant,
     /// Wanneer de webinterface voor het laatst iets vroeg.
     pub webverzoek: Mutex<Option<Instant>>,
+    /// Waarom sACN niet ontvangen kan worden, of `None`.
+    pub sacn_fout: Mutex<Option<String>>,
 }
 
 impl Gedeeld {
@@ -249,6 +252,7 @@ fn start(args: &[String]) -> Result<(), String> {
         uitgangen: alle,
         gestart: Instant::now(),
         webverzoek: Mutex::new(None),
+        sacn_fout: Mutex::new(None),
     });
     if Path::new("/run/NetworkManager").exists() || std::env::var_os("STERKLICHT_NETWERK").is_some()
     {
@@ -262,6 +266,10 @@ fn start(args: &[String]) -> Result<(), String> {
     }
     if config.web.poort != 0 {
         web::start(gedeeld.clone())?;
+    }
+
+    if config.sacn.aan {
+        sacn::start(gedeeld.clone())?;
     }
 
     let ip: Ipv4Addr = config.artnet.luister_ip.parse().map_err(|_| "ongeldig luister_ip")?;
@@ -290,6 +298,7 @@ pub fn herstart() -> ! {
 
 fn uitgang_status(g: &Gedeeld, nu: Instant) -> (Vec<artnet_node::UitgangStatus>, String) {
     let mut melding = String::new();
+    let mut signaal = "";
     let status = g
         .uitgangen
         .iter()
@@ -305,7 +314,14 @@ fn uitgang_status(g: &Gedeeld, nu: Instant) -> (Vec<artnet_node::UitgangStatus>,
                     format!("U{}: testen", cfg.universe)
                 } else {
                     match toestand {
-                        Toestand::Ontvangt => String::new(),
+                        Toestand::Ontvangt => {
+                            signaal = match (signaal, u.signaal()) {
+                                ("", s) => s,
+                                (a, b) if a == b => a,
+                                _ => "Art-Net en sACN",
+                            };
+                            String::new()
+                        }
                         Toestand::Wacht => format!("U{}: wacht op signaal", cfg.universe),
                         Toestand::Houdt | Toestand::Blackout => {
                             format!("U{}: signaal weg", cfg.universe)
@@ -315,12 +331,12 @@ fn uitgang_status(g: &Gedeeld, nu: Instant) -> (Vec<artnet_node::UitgangStatus>,
             }
             artnet_node::UitgangStatus {
                 actief: test || toestand == Toestand::Ontvangt,
-                merge_actief: u.bronnen.len() > 1,
+                merge_actief: u.meetellend(nu).len() > 1,
             }
         })
         .collect();
     if melding.is_empty() {
-        melding = "Ontvangt Art-Net".into();
+        melding = format!("Ontvangt {signaal}");
     }
     (status, melding)
 }
@@ -412,7 +428,7 @@ fn ontvang_lus(socket: &UdpSocket, sloten: &[Uitgangslot], g: &Gedeeld) {
                     let uni = slot.port_address + 1;
                     match u.ontvang(van.ip(), dmx.sequence, dmx.data, nu) {
                         Ontvangst::NieuweBron => {
-                            log::info!("universe {uni}: nieuwe bron {}", van.ip());
+                            log::info!("universe {uni}: nieuwe Art-Net-bron {}", van.ip());
                             geweigerd.remove(&(van.ip(), uni));
                         }
                         Ontvangst::TeVeelBronnen => {
@@ -423,7 +439,7 @@ fn ontvang_lus(socket: &UdpSocket, sloten: &[Uitgangslot], g: &Gedeeld) {
                                 );
                             }
                         }
-                        Ontvangst::Gebruikt | Ontvangst::TeLaat => {}
+                        Ontvangst::Gebruikt | Ontvangst::TeLaat | Ontvangst::Gestopt => {}
                     }
                 }
             }
@@ -432,8 +448,13 @@ fn ontvang_lus(socket: &UdpSocket, sloten: &[Uitgangslot], g: &Gedeeld) {
         if nu.duration_since(vorige_opruiming) >= Duration::from_secs(1) {
             vorige_opruiming = nu;
             for slot in sloten {
-                for ip in slot.universe.lock().unwrap().ruim_op(nu) {
-                    log::info!("universe {}: bron {ip} stuurt niet meer", slot.port_address + 1);
+                for b in slot.universe.lock().unwrap().ruim_op(nu) {
+                    log::info!(
+                        "universe {}: {}-bron {} stuurt niet meer",
+                        slot.port_address + 1,
+                        b.id.protocol(),
+                        b.ip
+                    );
                 }
             }
         }
@@ -490,13 +511,13 @@ fn uitgang_lus(u: Uitgang, universe: Arc<Mutex<Universe>>) {
             }
         }
 
-        let (kanalen, toestand) = {
+        let (kanalen, toestand, signaal) = {
             let mut uni = universe.lock().unwrap();
-            (uni.uitvoer(start), uni.toestand(start))
+            (uni.uitvoer(start), uni.toestand(start), uni.signaal())
         };
         if toestand != vorige_toestand {
             match toestand {
-                Toestand::Ontvangt => log::info!("universe {}: ontvangt Art-Net", u.universe),
+                Toestand::Ontvangt => log::info!("universe {}: ontvangt {signaal}", u.universe),
                 Toestand::Houdt => {
                     log::warn!("universe {}: signaal weg, laatste stand blijft staan", u.universe)
                 }

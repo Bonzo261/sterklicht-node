@@ -43,6 +43,9 @@ pub fn bewerk(bestaand: Option<&str>, c: &Config) -> Result<String, String> {
     zet(artnet, "bron_timeout_sec", getal(c.artnet.bron_timeout_sec));
     zet(artnet, "op_afstand_instellen", c.artnet.op_afstand_instellen.into());
 
+    let sacn = tabel(&mut doc, "sacn");
+    zet(sacn, "aan", c.sacn.aan.into());
+
     let web = tabel(&mut doc, "web");
     zet(web, "poort", i64::from(c.web.poort).into());
 
@@ -207,6 +210,15 @@ mod tests {
         assert!(tekst.contains("universe = 3"));
         assert!(tekst.contains("failsafe_na_sec = 10\n"));
         assert_eq!(Config::parse(&tekst).unwrap(), c);
+    }
+
+    #[test]
+    fn sacn_uitzetten_in_ouder_bestand() {
+        let ouder = "[artnet]\nbron_timeout_sec = 10\n";
+        let mut c = Config::parse(ouder).unwrap();
+        assert!(c.sacn.aan, "zonder [sacn] staat het aan");
+        c.sacn.aan = false;
+        assert_eq!(Config::parse(&bewerk(Some(ouder), &c).unwrap()).unwrap(), c);
     }
 
     #[test]

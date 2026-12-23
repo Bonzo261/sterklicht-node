@@ -54,7 +54,7 @@
   <div class="card grow">
     <div class="cardhead">
       <h2>Testen</h2>
-      <span class="muted small">Kanalen zelf zetten, zonder lichttafel. Zolang dit scherm open is gaat testen voor Art-Net.</span>
+      <span class="muted small">Kanalen zelf zetten, zonder lichttafel. Zolang dit scherm open is gaat testen voor de lichttafel.</span>
       <span class="spacer"></span>
       <div class="seg2 uitgangkeuze" data-voor="testen"></div>
     </div>
@@ -67,7 +67,7 @@
       <button type="button" data-alles="128">Alles 50%</button>
       <button type="button" data-alles="0">Alles uit</button>
       <button type="button" class="primary" id="test-start">Testen starten</button>
-      <button type="button" class="danger" id="test-stop" hidden>Stoppen, terug naar Art-Net</button>
+      <button type="button" class="danger" id="test-stop" hidden>Stoppen, terug naar de lichttafel</button>
     </div>
     <div class="faders" id="faders"></div>
   </div>
@@ -130,9 +130,10 @@
         <label class="row"><input type="checkbox" name="geen_wachtwoord"> Geen wachtwoord</label>
       </fieldset>
       <fieldset>
-        <legend>Art-Net</legend>
+        <legend>Art-Net en sACN</legend>
         <label>Luisteren op IP <input type="text" name="luister_ip"></label>
-        <label>Bron vergeten na (s) <input type="number" name="bron_timeout_sec" min="1" max="60" step="1"></label>
+        <label class="row"><input type="checkbox" name="sacn_aan"> Ook sACN (E1.31) ontvangen</label>
+        <label>Art-Net-bron vergeten na (s) <input type="number" name="bron_timeout_sec" min="1" max="60" step="1"></label>
         <label class="row"><input type="checkbox" name="op_afstand_instellen"> Naam en universes instelbaar vanuit Sterklicht</label>
         <label>Poort webinterface <input type="number" name="poort" min="1" max="65535"></label>
       </fieldset>

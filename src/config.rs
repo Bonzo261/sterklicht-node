@@ -22,6 +22,7 @@ pub const STANDAARD_PADEN: &[&str] = &[
 pub struct Config {
     pub node: Node,
     pub artnet: ArtNet,
+    pub sacn: Sacn,
     pub web: Web,
     /// Wifi voor de eerste start; het wachtwoord wordt daarna uit het bestand gehaald.
     #[serde(skip_serializing)]
@@ -37,6 +38,7 @@ impl Default for Config {
         Self {
             node: Node::default(),
             artnet: ArtNet::default(),
+            sacn: Sacn::default(),
             web: Web::default(),
             wifi: Wifi::default(),
             netwerk: Netwerk::default(),
@@ -120,7 +122,8 @@ impl Default for Web {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ArtNet {
-    /// IP-adres om op te luisteren; standaard alle netwerkkaarten.
+    /// IP-adres om op te luisteren; standaard alle netwerkkaarten. Geldt ook
+    /// voor de multicast van sACN.
     pub luister_ip: String,
     /// Na zoveel seconden zonder pakketten telt een bron niet meer mee
     /// (Art-Net schrijft 10 seconden voor).
@@ -132,6 +135,19 @@ pub struct ArtNet {
 impl Default for ArtNet {
     fn default() -> Self {
         Self { luister_ip: "0.0.0.0".into(), bron_timeout_sec: 10.0, op_afstand_instellen: true }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Sacn {
+    /// Naast Art-Net ook sACN (E1.31) ontvangen.
+    pub aan: bool,
+}
+
+impl Default for Sacn {
+    fn default() -> Self {
+        Self { aan: true }
     }
 }
 
@@ -175,7 +191,7 @@ pub struct Uitgang {
     pub usb_poort: String,
     /// Alleen M-DMX/NX-DMX: DMX-aansluiting 1 of 2 van het kastje.
     pub aansluiting: u8,
-    /// Universe zoals in Sterklicht: 1 = Art-Net 0:0:0.
+    /// Universe zoals in Sterklicht: 1 = Art-Net 0:0:0 = sACN 1.
     pub universe: u16,
     pub merge: Merge,
     pub failsafe: Failsafe,

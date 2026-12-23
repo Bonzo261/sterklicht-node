@@ -71,10 +71,17 @@ for (const b of document.querySelectorAll("#tabs button")) b.addEventListener("c
 
 const TOESTAND = {
   wacht: ["Wacht op signaal…", ""],
-  ontvangt: ["Ontvangt Art-Net", "ok"],
+  ontvangt: ["Ontvangt signaal", "ok"],
   houdt: ["Signaal weg: laatste stand blijft", "bad"],
   blackout: ["Signaal weg: blackout", "bad"],
 };
+
+function toestand(u) {
+  const [tekst, kleur] = TOESTAND[u.toestand] || ["?", ""];
+  if (u.toestand !== "ontvangt") return [tekst, kleur];
+  const p = [...new Set(u.bronnen.map((b) => b.protocol))].sort();
+  return p.length ? [`Ontvangt ${p.join(" en ")}`, kleur] : ["Signaal net gestopt", "warn"];
+}
 
 async function pollStatus() {
   try {
@@ -103,16 +110,16 @@ function toonVerbinding() {
     return;
   }
   for (const u of staat.status.uitgangen) {
-    const [tekst, kleur] = TOESTAND[u.toestand] || ["?", ""];
+    const [tekst, kleur] = toestand(u);
     const k = u.test ? "warn" : (u.adapter ? kleur : "bad");
     v.append(el("span", { title: tekst }, el("span", { class: `dot ${k}` }), `U${u.universe}`));
   }
 }
 
-function pakketsPerSeconde(i, ip, pakketten) {
+function pakketsPerSeconde(i, id, pakketten) {
   const v = staat.vorigeStatus;
   if (!v || !v.uitgangen[i]) return null;
-  const oud = v.uitgangen[i].bronnen.find((b) => b.ip === ip);
+  const oud = v.uitgangen[i].bronnen.find((b) => b.id === id);
   if (!oud) return null;
   const dt = (staat.statusTijd - v.tijd) / 1000;
   return dt > 0 ? Math.max(0, (pakketten - oud.pakketten) / dt) : null;
@@ -121,27 +128,31 @@ function pakketsPerSeconde(i, ip, pakketten) {
 function toonStatus() {
   const s = staat.status;
   const kaarten = s.uitgangen.map((u, i) => {
-    const [tekst, kleur] = TOESTAND[u.toestand] || ["?", ""];
+    const [tekst, kleur] = toestand(u);
     const regels = u.bronnen.map((b) => {
-      const pps = pakketsPerSeconde(i, b.ip, b.pakketten);
+      const pps = pakketsPerSeconde(i, b.id, b.pakketten);
       return el("tr", {},
-        el("td", {}, b.ip),
+        el("td", {}, b.naam ? `${b.naam} (${b.ip})` : b.ip),
+        el("td", {}, b.protocol === "sACN" ? `sACN, prioriteit ${b.prioriteit}` : b.protocol),
         el("td", { class: "num" }, pps == null ? "…" : pps.toFixed(0)),
         el("td", { class: "num" }, String(b.gemist)),
         el("td", { class: "num" }, String(b.verkeerde_volgorde)),
         el("td", { class: "num" }, `${(b.geleden_ms / 1000).toFixed(1)} s`));
     });
     const waarschuwingen = [];
-    if (u.bronnen.length > 1) waarschuwingen.push(`Twee bronnen sturen naar deze universe; ze worden samengevoegd (${u.merge.toUpperCase()}).`);
+    const mee = u.bronnen.filter((b) => b.telt_mee);
+    if (mee.length > 1) waarschuwingen.push(`${mee.length} bronnen sturen naar deze universe; ze worden samengevoegd (${u.merge.toUpperCase()}).`);
+    for (const b of u.bronnen.filter((x) => !x.telt_mee))
+      waarschuwingen.push(`${b.naam || b.ip} (${b.protocol}) telt niet mee: een andere bron heeft een hogere prioriteit.`);
     for (const b of u.bronnen) {
-      const pps = pakketsPerSeconde(i, b.ip, b.pakketten);
+      const pps = pakketsPerSeconde(i, b.id, b.pakketten);
       if (u.toestand === "ontvangt" && pps != null && pps < 20 && b.geleden_ms < 1500)
         waarschuwingen.push(`${b.ip} stuurt maar ${pps.toFixed(0)} pakketten per seconde (Sterklicht stuurt er 44). Wifi te druk?`);
     }
     return el("div", { class: "card" },
       el("div", { class: "cardhead" },
         el("h2", {}, `Universe ${u.universe}`),
-        el("span", { class: "muted small" }, `Art-Net ${u.artnet}`),
+        el("span", { class: "muted small" }, `Art-Net ${u.artnet} · sACN ${u.universe}`),
         el("span", { class: "spacer" }),
         u.test ? el("span", { class: "tag test" }, "TESTEN") : null),
       el("div", { class: "groot" }, el("span", { class: `dot ${kleur}` }), tekst),
@@ -155,12 +166,13 @@ function toonStatus() {
       u.bronnen.length
         ? el("table", {},
             el("thead", {}, el("tr", {},
-              el("th", {}, "Bron"), el("th", { class: "num" }, "Pakketten/s"), el("th", { class: "num" }, "Gemist"),
+              el("th", {}, "Bron"), el("th", {}, "Via"), el("th", { class: "num" }, "Pakketten/s"), el("th", { class: "num" }, "Gemist"),
               el("th", { class: "num" }, "Te laat"), el("th", { class: "num" }, "Laatste"))),
             el("tbody", {}, regels))
-        : el("p", { class: "empty" }, "Nog geen lichttafel gezien. Kies in Sterklicht bij Beheer › Netwerk ‘Naar één node’ met het IP-adres van deze Pi."),
+        : el("p", { class: "empty" }, "Er stuurt nu geen lichttafel. Kies in Sterklicht bij Beheer › Netwerk Art-Net of sACN ‘Naar één node’ met het IP-adres van deze Pi."),
       waarschuwingen.map((w) => el("div", { class: "waarschuwing" }, "⚠ ", w)));
   });
+  if (s.sacn.fout) kaarten.unshift(el("div", { class: "card" }, el("div", { class: "fout" }, `sACN werkt niet: ${s.sacn.fout}`)));
   $("uitgangen").replaceChildren(...kaarten);
 }
 
@@ -328,12 +340,14 @@ function artnet(universe) {
   return `${p >> 8}:${(p >> 4) & 15}:${p & 15}`;
 }
 
+const nummers = (universe) => `Art-Net ${artnet(universe)} · sACN ${universe || 1}`;
+
 function uitgangVeld(u, i) {
   const poorten = [["", "Eerste die gevonden wordt"], ...staat.adapters.map((a) => [a.usb_poort, `${a.usb_poort} · ${a.naam}`])];
   if (u.usb_poort && !poorten.some(([w]) => w === u.usb_poort)) poorten.push([u.usb_poort, `${u.usb_poort} (niet aangesloten)`]);
   const uni = el("input", { type: "number", name: "universe", min: 1, max: 32768, value: u.universe, required: true });
-  const an = el("span", { class: "hint" }, `Art-Net ${artnet(u.universe)}`);
-  uni.addEventListener("input", () => { an.textContent = `Art-Net ${artnet(Number(uni.value))}`; });
+  const an = el("span", { class: "hint" }, nummers(u.universe));
+  uni.addEventListener("input", () => { an.textContent = nummers(Number(uni.value)); });
   const soort = el("select", { name: "adapter" }, opties([["udmx", "uDMX"], ["mdmx", "M-DMX / NX-DMX"], ["umx2", "SandBox UMX2"], ["test", "Test (geen hardware)"]], u.adapter));
   const aansluiting = el("label", {}, "DMX-aansluiting",
     el("select", { name: "aansluiting" }, opties([["1", "1"], ["2", "2"]], String(u.aansluiting || 1))));
@@ -385,6 +399,7 @@ async function laadConfig() {
   f.luister_ip.value = c.artnet.luister_ip;
   f.bron_timeout_sec.value = c.artnet.bron_timeout_sec;
   f.op_afstand_instellen.checked = c.artnet.op_afstand_instellen;
+  f.sacn_aan.checked = c.sacn.aan;
   f.poort.value = c.web.poort;
   f.noodhotspot.checked = c.netwerk.noodhotspot;
   f.hotspot_wachtwoord.value = c.netwerk.hotspot_wachtwoord;
@@ -428,6 +443,7 @@ $("config-form").addEventListener("submit", async (e) => {
       node: { naam: f.naam.value.trim() },
       artnet: { luister_ip: f.luister_ip.value.trim(), bron_timeout_sec: Number(f.bron_timeout_sec.value),
         op_afstand_instellen: f.op_afstand_instellen.checked },
+      sacn: { aan: f.sacn_aan.checked },
       web: { poort: Number(f.poort.value) },
       netwerk: { noodhotspot: f.noodhotspot.checked, hotspot_wachtwoord: f.hotspot_wachtwoord.value },
       pi_connect: { aan: f.pc_aan.checked, gebruiker: f.pc_gebruiker.value.trim() },

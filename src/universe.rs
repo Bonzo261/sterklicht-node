@@ -4,22 +4,64 @@ use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 use crate::config::{Failsafe, Merge, Uitgang};
+use crate::sacn;
 
 pub const KANALEN: usize = 512;
 /// Art-Net 4: een node voegt hoogstens twee bronnen samen.
-const MAX_BRONNEN: usize = 2;
+const MAX_ARTNET: usize = 2;
+/// sACN kent geen vast maximum; dit houdt het werk op een Pi Zero beperkt.
+const MAX_SACN: usize = 4;
+/// Art-Net kent geen prioriteit en telt als de standaard van sACN.
+const PRIORITEIT_ARTNET: u8 = 100;
+
+/// Waaraan een bron herkend wordt. Een lichttafel die Art-Net én sACN stuurt,
+/// telt als twee bronnen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BronId {
+    ArtNet(IpAddr),
+    /// De vaste ID (CID) van de sACN-afzender.
+    Sacn([u8; 16]),
+}
+
+impl BronId {
+    pub fn protocol(&self) -> &'static str {
+        match self {
+            BronId::ArtNet(_) => "Art-Net",
+            BronId::Sacn(_) => "sACN",
+        }
+    }
+
+    fn zelfde_protocol(&self, ander: &BronId) -> bool {
+        matches!(self, BronId::ArtNet(_)) == matches!(ander, BronId::ArtNet(_))
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Bron {
+    pub id: BronId,
     pub ip: IpAddr,
+    /// Naam die de bron meestuurt (alleen sACN).
+    pub naam: String,
+    /// Alleen de bronnen met de hoogste prioriteit tellen mee.
+    pub prioriteit: u8,
     pub data: [u8; KANALEN],
     pub laatst: Instant,
-    pub laatste_volgnummer: u8,
+    laatste_volgnummer: Option<u8>,
     pub pakketten: u64,
     /// Pakketten die tussendoor ontbraken (volgens de volgnummers).
     pub gemist: u64,
     /// Te laat aangekomen pakketten, die zijn weggegooid.
     pub verkeerde_volgorde: u64,
+}
+
+impl Bron {
+    fn actief(&self, nu: Instant, timeout_artnet: Duration) -> bool {
+        let timeout = match self.id {
+            BronId::ArtNet(_) => timeout_artnet,
+            BronId::Sacn(_) => sacn::BRON_TIMEOUT,
+        };
+        nu.saturating_duration_since(self.laatst) < timeout
+    }
 }
 
 /// Wat er met een ontvangen pakket gebeurde.
@@ -30,8 +72,10 @@ pub enum Ontvangst {
     NieuweBron,
     /// Te laat (lager volgnummer dan het vorige).
     TeLaat,
-    /// Er zijn al twee andere bronnen actief.
+    /// Er zijn al te veel andere bronnen actief.
     TeVeelBronnen,
+    /// De bron meldt dat hij stopt (alleen sACN).
+    Gestopt,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -53,7 +97,7 @@ pub struct Universe {
     pub bronnen: Vec<Bron>,
     laatste_uitvoer: [u8; KANALEN],
     laatste_pakket: Option<Instant>,
-    /// Testwaarden uit de webinterface; gaan voor Art-Net zolang ze gelden.
+    /// Testwaarden uit de webinterface; gaan voor het netwerk zolang ze gelden.
     test: Option<([u8; KANALEN], Instant)>,
     /// Wat het laatst echt naar de adapter ging.
     pub verstuurd: [u8; KANALEN],
@@ -89,31 +133,50 @@ impl Universe {
     /// Verwerkt een ArtDmx-pakket voor deze universe.
     pub fn ontvang(&mut self, ip: IpAddr, sequence: u8, data: &[u8], nu: Instant) -> Ontvangst {
         self.ruim_op(nu);
-        let mut nieuw = false;
-        let i = match self.bronnen.iter().position(|b| b.ip == ip) {
-            Some(i) => i,
-            None => {
-                if self.bronnen.len() >= MAX_BRONNEN {
-                    return Ontvangst::TeVeelBronnen;
-                }
-                nieuw = true;
-                self.bronnen.push(Bron {
-                    ip,
-                    data: [0; KANALEN],
-                    laatst: nu,
-                    laatste_volgnummer: 0,
-                    pakketten: 0,
-                    gemist: 0,
-                    verkeerde_volgorde: 0,
-                });
-                self.bronnen.len() - 1
-            }
+        let Some((i, nieuw)) = self.zoek_of_maak(BronId::ArtNet(ip), ip, nu) else {
+            return Ontvangst::TeVeelBronnen;
         };
         let bron = &mut self.bronnen[i];
-        if sequence != 0 && bron.laatste_volgnummer != 0 {
-            // Volgnummers lopen 1..=255 en dan weer 1.
-            let verschil = volgnummer_afstand(bron.laatste_volgnummer, sequence);
-            if verschil < 0 && verschil > -64 {
+        // Volgnummer 0 = de bron telt niet.
+        if sequence != 0 {
+            if let Some(oud) = bron.laatste_volgnummer {
+                // Volgnummers lopen 1..=255 en dan weer 1.
+                let verschil = volgnummer_afstand(oud, sequence);
+                if verschil < 0 && verschil > -64 {
+                    bron.verkeerde_volgorde += 1;
+                    return Ontvangst::TeLaat;
+                }
+                if verschil > 1 {
+                    bron.gemist += (verschil - 1) as u64;
+                }
+            }
+            bron.laatste_volgnummer = Some(sequence);
+        }
+        self.bewaar(i, data, nieuw, nu)
+    }
+
+    /// Verwerkt een sACN-pakket voor deze universe.
+    pub fn ontvang_sacn(&mut self, ip: IpAddr, dmx: &sacn::Dmx, nu: Instant) -> Ontvangst {
+        self.ruim_op(nu);
+        let id = BronId::Sacn(dmx.cid);
+        if dmx.gestopt {
+            // Komt drie keer; alleen de eerste keer is er nog een bron.
+            let voor = self.bronnen.len();
+            self.bronnen.retain(|b| b.id != id);
+            return if self.bronnen.len() < voor { Ontvangst::Gestopt } else { Ontvangst::TeLaat };
+        }
+        let Some((i, nieuw)) = self.zoek_of_maak(id, ip, nu) else {
+            return Ontvangst::TeVeelBronnen;
+        };
+        let bron = &mut self.bronnen[i];
+        if let Some(oud) = bron.laatste_volgnummer {
+            // Volgnummers lopen 0..=255 (E1.31, 6.7.2).
+            let verschil = dmx.sequence.wrapping_sub(oud) as i8;
+            if verschil == 0 {
+                // Hetzelfde pakket nog eens, bijvoorbeeld via kabel én wifi.
+                return Ontvangst::TeLaat;
+            }
+            if verschil < 0 && verschil > -20 {
                 bron.verkeerde_volgorde += 1;
                 return Ontvangst::TeLaat;
             }
@@ -121,9 +184,44 @@ impl Universe {
                 bron.gemist += (verschil - 1) as u64;
             }
         }
-        if sequence != 0 {
-            bron.laatste_volgnummer = sequence;
+        bron.laatste_volgnummer = Some(dmx.sequence);
+        bron.ip = ip;
+        bron.prioriteit = dmx.prioriteit;
+        if bron.naam != dmx.naam {
+            bron.naam.clone_from(&dmx.naam);
         }
+        self.bewaar(i, dmx.data, nieuw, nu)
+    }
+
+    /// Plek van de bron in de lijst, en of hij nieuw is. `None` = geen plek meer.
+    fn zoek_of_maak(&mut self, id: BronId, ip: IpAddr, nu: Instant) -> Option<(usize, bool)> {
+        if let Some(i) = self.bronnen.iter().position(|b| b.id == id) {
+            return Some((i, false));
+        }
+        let max = match id {
+            BronId::ArtNet(_) => MAX_ARTNET,
+            BronId::Sacn(_) => MAX_SACN,
+        };
+        if self.bronnen.iter().filter(|b| b.id.zelfde_protocol(&id)).count() >= max {
+            return None;
+        }
+        self.bronnen.push(Bron {
+            id,
+            ip,
+            naam: String::new(),
+            prioriteit: PRIORITEIT_ARTNET,
+            data: [0; KANALEN],
+            laatst: nu,
+            laatste_volgnummer: None,
+            pakketten: 0,
+            gemist: 0,
+            verkeerde_volgorde: 0,
+        });
+        Some((self.bronnen.len() - 1, true))
+    }
+
+    fn bewaar(&mut self, i: usize, data: &[u8], nieuw: bool, nu: Instant) -> Ontvangst {
+        let bron = &mut self.bronnen[i];
         bron.data[..data.len()].copy_from_slice(data);
         bron.data[data.len()..].fill(0);
         bron.laatst = nu;
@@ -136,18 +234,28 @@ impl Universe {
         }
     }
 
-    /// Haalt bronnen weg die te lang niets stuurden. Geeft hun IP's terug.
-    pub fn ruim_op(&mut self, nu: Instant) -> Vec<IpAddr> {
+    /// Haalt bronnen weg die te lang niets stuurden, en geeft ze terug.
+    pub fn ruim_op(&mut self, nu: Instant) -> Vec<Bron> {
         let timeout = self.bron_timeout;
-        let mut weg = Vec::new();
-        self.bronnen.retain(|b| {
-            let blijft = nu.saturating_duration_since(b.laatst) < timeout;
-            if !blijft {
-                weg.push(b.ip);
-            }
-            blijft
-        });
-        weg
+        self.bronnen.extract_if(.., |b| !b.actief(nu, timeout)).collect()
+    }
+
+    /// De bronnen die nu de uitvoer bepalen: actief en met de hoogste prioriteit.
+    pub fn meetellend(&self, nu: Instant) -> Vec<&Bron> {
+        let actief = || self.bronnen.iter().filter(|b| b.actief(nu, self.bron_timeout));
+        let hoogste = actief().map(|b| b.prioriteit).max();
+        actief().filter(|b| Some(b.prioriteit) == hoogste).collect()
+    }
+
+    /// Waarover het signaal binnenkomt, voor meldingen.
+    pub fn signaal(&self) -> &'static str {
+        let heeft = |p: &str| self.bronnen.iter().any(|b| b.id.protocol() == p);
+        match (heeft("Art-Net"), heeft("sACN")) {
+            (true, true) => "Art-Net en sACN",
+            (true, false) => "Art-Net",
+            (false, true) => "sACN",
+            (false, false) => "signaal",
+        }
     }
 
     pub fn toestand(&self, nu: Instant) -> Toestand {
@@ -185,11 +293,7 @@ impl Universe {
             Toestand::Houdt => return self.laatste_uitvoer,
             Toestand::Ontvangt => {}
         }
-        let actief: Vec<&Bron> = self
-            .bronnen
-            .iter()
-            .filter(|b| nu.saturating_duration_since(b.laatst) < self.bron_timeout)
-            .collect();
+        let actief = self.meetellend(nu);
         if actief.is_empty() {
             return self.laatste_uitvoer;
         }
@@ -289,7 +393,7 @@ mod tests {
         u.ontvang(ip(1), 0, &[1, 1], t0);
         u.ontvang(ip(2), 0, &[1, 1], t0 + Duration::from_secs(9));
         let weg = u.ruim_op(t0 + Duration::from_secs(11));
-        assert_eq!(weg, vec![ip(1)]);
+        assert_eq!(weg.iter().map(|b| b.ip).collect::<Vec<_>>(), vec![ip(1)]);
         assert_eq!(u.bronnen.len(), 1);
     }
 
@@ -340,6 +444,82 @@ mod tests {
         assert!(!u.test_actief(later));
         u.ontvang(ip(1), 0, &[10, 10], later);
         assert_eq!(u.uitvoer(later)[0], 10);
+    }
+
+    fn sacn(cid: u8, prioriteit: u8, sequence: u8, data: &[u8]) -> sacn::Dmx<'_> {
+        sacn::Dmx {
+            cid: [cid; 16],
+            naam: format!("tafel {cid}"),
+            prioriteit,
+            sequence,
+            universe: 1,
+            gestopt: false,
+            data,
+        }
+    }
+
+    #[test]
+    fn sacn_naast_artnet_van_hetzelfde_ip() {
+        let mut u = universe(Merge::Htp, Failsafe::Houden);
+        let nu = Instant::now();
+        u.ontvang(ip(1), 1, &[100, 0], nu);
+        let d = sacn(1, 100, 0, &[0, 200]);
+        assert_eq!(u.ontvang_sacn(ip(1), &d, nu), Ontvangst::NieuweBron);
+        assert_eq!(&u.uitvoer(nu)[..2], &[100, 200]);
+        assert_eq!(u.signaal(), "Art-Net en sACN");
+    }
+
+    #[test]
+    fn hoogste_prioriteit_wint_en_valt_terug() {
+        let mut u = universe(Merge::Htp, Failsafe::Houden);
+        let nu = Instant::now();
+        u.ontvang_sacn(ip(1), &sacn(1, 100, 0, &[255]), nu);
+        u.ontvang_sacn(ip(2), &sacn(2, 150, 0, &[10]), nu);
+        assert_eq!(u.uitvoer(nu)[0], 10);
+        assert_eq!(u.meetellend(nu).len(), 1);
+        let stop = sacn::Dmx { gestopt: true, ..sacn(2, 150, 1, &[0]) };
+        assert_eq!(u.ontvang_sacn(ip(2), &stop, nu), Ontvangst::Gestopt);
+        assert_eq!(u.ontvang_sacn(ip(2), &stop, nu), Ontvangst::TeLaat);
+        assert_eq!(u.uitvoer(nu)[0], 255);
+    }
+
+    #[test]
+    fn sacn_gestopt_houdt_stand_tot_failsafe() {
+        let mut u = universe(Merge::Htp, Failsafe::Blackout);
+        let t0 = Instant::now();
+        u.ontvang_sacn(ip(1), &sacn(1, 100, 0, &[80]), t0);
+        assert_eq!(u.uitvoer(t0)[0], 80);
+        let stop = sacn::Dmx { gestopt: true, ..sacn(1, 100, 1, &[0]) };
+        u.ontvang_sacn(ip(1), &stop, t0);
+        assert_eq!(u.uitvoer(t0 + Duration::from_secs(1))[0], 80);
+        assert_eq!(u.uitvoer(t0 + Duration::from_secs(3))[0], 0);
+    }
+
+    #[test]
+    fn sacn_volgnummers() {
+        let mut u = universe(Merge::Htp, Failsafe::Houden);
+        let nu = Instant::now();
+        u.ontvang_sacn(ip(1), &sacn(1, 100, 255, &[1]), nu);
+        // 0 is bij sACN een gewoon volgnummer.
+        assert_eq!(u.ontvang_sacn(ip(1), &sacn(1, 100, 0, &[2]), nu), Ontvangst::Gebruikt);
+        assert_eq!(u.ontvang_sacn(ip(1), &sacn(1, 100, 0, &[9]), nu), Ontvangst::TeLaat);
+        assert_eq!(u.bronnen[0].verkeerde_volgorde, 0, "dubbel is niet te laat");
+        assert_eq!(u.ontvang_sacn(ip(1), &sacn(1, 100, 250, &[9]), nu), Ontvangst::TeLaat);
+        assert_eq!(u.bronnen[0].verkeerde_volgorde, 1);
+        u.ontvang_sacn(ip(1), &sacn(1, 100, 3, &[3]), nu);
+        assert_eq!(u.bronnen[0].gemist, 2);
+        assert_eq!(u.uitvoer(nu)[0], 3);
+        // Ver terug = de bron is opnieuw begonnen.
+        assert_eq!(u.ontvang_sacn(ip(1), &sacn(1, 100, 200, &[4]), nu), Ontvangst::Gebruikt);
+    }
+
+    #[test]
+    fn sacn_bron_verloopt_na_2_5_seconde() {
+        let mut u = universe(Merge::Htp, Failsafe::Houden);
+        let t0 = Instant::now();
+        u.ontvang_sacn(ip(1), &sacn(1, 100, 0, &[1]), t0);
+        assert!(u.ruim_op(t0 + Duration::from_millis(2400)).is_empty());
+        assert_eq!(u.ruim_op(t0 + Duration::from_millis(2500)).len(), 1);
     }
 
     #[test]

@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::config::Config;
-use crate::universe::{Toestand, KANALEN};
+use crate::universe::{BronId, Toestand, KANALEN};
 use crate::{bijwerken, configbestand, netwerk, piconnect, uitvoer, Gedeeld};
 
 const INDEX: &str = include_str!("../static/index.html");
@@ -216,6 +216,13 @@ fn artnet_adres(port_address: u16) -> String {
     format!("{}:{}:{}", port_address >> 8, (port_address >> 4) & 0xf, port_address & 0xf)
 }
 
+fn bron_sleutel(id: &BronId) -> String {
+    match id {
+        BronId::ArtNet(ip) => format!("artnet-{ip}"),
+        BronId::Sacn(cid) => format!("sacn-{:032x}", u128::from_be_bytes(*cid)),
+    }
+}
+
 fn status(g: &Gedeeld) -> Value {
     let nu = Instant::now();
     let uitgangen: Vec<Value> = g
@@ -231,12 +238,19 @@ fn status(g: &Gedeeld) -> Value {
                 Toestand::Houdt => "houdt",
                 Toestand::Blackout => "blackout",
             };
+            let meetellend: Vec<_> = u.meetellend(nu).iter().map(|b| b.id).collect();
             let bronnen: Vec<Value> = u
                 .bronnen
                 .iter()
                 .map(|b| {
                     json!({
                         "ip": b.ip.to_string(),
+                        "protocol": b.id.protocol(),
+                        // Uniek per bron: één IP kan Art-Net én sACN sturen.
+                        "id": bron_sleutel(&b.id),
+                        "naam": b.naam,
+                        "prioriteit": b.prioriteit,
+                        "telt_mee": meetellend.contains(&b.id),
                         "pakketten": b.pakketten,
                         "gemist": b.gemist,
                         "verkeerde_volgorde": b.verkeerde_volgorde,
@@ -262,6 +276,7 @@ fn status(g: &Gedeeld) -> Value {
         "naam": g.config.node.naam,
         "versie": env!("CARGO_PKG_VERSION"),
         "looptijd_s": g.gestart.elapsed().as_secs(),
+        "sacn": { "aan": g.config.sacn.aan, "fout": *g.sacn_fout.lock().unwrap() },
         "uitgangen": uitgangen,
     })
 }

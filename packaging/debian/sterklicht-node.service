@@ -1,5 +1,5 @@
 [Unit]
-Description=Sterklicht node (Art-Net naar DMX)
+Description=Sterklicht node (Art-Net en sACN naar DMX)
 After=network-online.target
 Wants=network-online.target
 

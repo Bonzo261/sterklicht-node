@@ -1,26 +1,31 @@
 # Sterklicht node
 
-_Art-Net naar DMX, op een Raspberry Pi._
+_Art-Net en sACN naar DMX, op een Raspberry Pi._
 
-Een kleine Art-Net-node voor [Sterklicht](https://github.com/Bonzo261/sterklicht).
-De Pi ontvangt Art-Net over het netwerk en stuurt DMX uit via een USB-DMX-adapter.
+Een kleine Art-Net- en sACN-node voor [Sterklicht](https://github.com/Bonzo261/sterklicht).
+De Pi ontvangt Art-Net en sACN over het netwerk en stuurt DMX uit via een USB-DMX-adapter.
 Gemaakt voor een Raspberry Pi Zero W met een uDMX-adapter; op een grotere Pi kun je
 met twee adapters twee universes uitsturen.
 
-Universes zijn genummerd zoals in Sterklicht: universe 1 = Art-Net 0:0:0.
+Universes zijn genummerd zoals in Sterklicht: universe 1 = Art-Net 0:0:0 = sACN 1.
 
 ## Wat het kan
 
 - Art-Net (ArtDmx) ontvangen op UDP-poort 6454.
+- sACN (E1.31) ontvangen op UDP-poort 5568, via multicast of direct naar het IP van
+  de node. Staat standaard aan; uitzetten kan met `aan = false` onder `[sacn]`.
 - Eén of meer uitgangen, elk met een eigen universe en USB-adapter.
 - **Merge** van twee lichttafels tegelijk: HTP (hoogste wint) of LTP (laatste wint).
-  Een derde bron wordt genegeerd, zoals Art-Net voorschrijft.
+  Een derde Art-Net-bron wordt genegeerd, zoals Art-Net voorschrijft.
+- **Prioriteit** (sACN): alleen de bronnen met de hoogste prioriteit tellen mee; bij
+  gelijke prioriteit geldt de merge. Art-Net telt als prioriteit 100, de standaard
+  van sACN.
 - **Failsafe** als het signaal wegvalt: laatste stand houden of blackout.
 - Te laat aangekomen pakketten worden weggegooid; gemiste pakketten worden geteld.
 - Adapter los en weer vast? De node pakt hem binnen twee seconden weer op.
 - Instellingen in één bestand, `sterklicht-node.toml`, op de SD-kaart.
 - **Webinterface** in Sterklicht-stijl op `http://<naam-van-de-pi>.local`:
-  - *Status*: komt er Art-Net binnen, van wie, pakketten per seconde, gemist, adapter.
+  - *Status*: komt er Art-Net of sACN binnen, van wie, pakketten per seconde, gemist, adapter.
   - *Kanalen*: alle 512 kanalen live, in % of 0–255, met een gele rand bij een wijziging.
   - *Testen*: kanalen zelf zetten zonder lichttafel. Stopt vanzelf als je het scherm
     verlaat (of na 15 seconden zonder verbinding).
@@ -95,9 +100,16 @@ voor alle opties met uitleg. Na een wijziging:
 sudo systemctl restart sterklicht-node
 ```
 
-In Sterklicht: **Beheer › Netwerk instellen…**, vink **Art-Net** aan en kies
-**Naar één node** met het IP-adres van de Pi. Over wifi gaat broadcast vaak slecht;
+In Sterklicht: **Beheer › Netwerk instellen…**, vink **Art-Net** of **sACN** aan en kies
+**Naar één node** met het IP-adres van de Pi. Over wifi gaan broadcast en multicast vaak slecht;
 naar één node sturen werkt betrouwbaarder.
+
+### sACN testen
+
+Zet in Sterklicht **sACN** aan en **Art-Net** uit. Op het tabblad *Status* van de
+webinterface staat dan "Ontvangt sACN", met de naam en prioriteit van de bron. Staan
+ze allebei aan, dan zie je twee bronnen en voegt de node ze samen; je weet dan dus
+niet zeker of de lamp op sACN reageert.
 
 ## Handige commando's
 

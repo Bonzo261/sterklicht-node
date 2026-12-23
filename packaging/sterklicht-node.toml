@@ -39,13 +39,19 @@ gebruiker = ""          # leeg = de eerste gewone gebruiker
 auth_key = ""
 
 [artnet]
-# Op welk IP-adres de node luistert. 0.0.0.0 = alle netwerkkaarten.
+# Op welk IP-adres de node luistert. 0.0.0.0 = alle netwerkkaarten. Vul je een
+# adres in, dan geldt dat ook voor de netwerkkaart van de sACN-multicast.
 luister_ip = "0.0.0.0"
 # Na zoveel seconden zonder pakketten telt een bron niet meer mee.
 bron_timeout_sec = 10
 # Mag Sterklicht (of een andere lichttafel) de naam en universes van deze
 # node instellen via Art-Net (ArtAddress)? Gevonden worden kan altijd.
 op_afstand_instellen = true
+
+[sacn]
+# Naast Art-Net ook sACN (E1.31) ontvangen, via multicast of direct naar het
+# IP-adres van de node.
+aan = true
 
 # Eén blok [[uitgang]] per USB-adapter.
 [[uitgang]]
@@ -58,7 +64,7 @@ adapter = "udmx"
 usb_poort = ""
 # Alleen bij "mdmx" en "umx2": welke DMX-aansluiting van het kastje (1 of 2).
 # aansluiting = 1
-# Universe zoals in Sterklicht: 1 = Art-Net 0:0:0.
+# Universe zoals in Sterklicht: 1 = Art-Net 0:0:0 = sACN 1.
 universe = 1
 # Twee lichttafels tegelijk: "htp" (hoogste wint) of "ltp" (laatste wint).
 merge = "htp"
