@@ -34,6 +34,8 @@ Universes zijn genummerd zoals in Sterklicht: universe 1 = Art-Net 0:0:0 = sACN 
   - *Netwerk*: wifi en ethernet met hun IP-adressen, wifi zoeken en toevoegen,
     per verbinding DHCP of een vast adres (bijv. 2.0.0.10/8 voor Art-Net).
   - *Systeem*: versie, IP, temperatuur, geheugen, logboek, herstarten.
+  - Nederlands of Engels: volgt de taal van je browser, of kies zelf met de knop **EN**/**NL**.
+    Het logboek en het configbestand blijven Nederlands.
   - Optioneel een wachtwoord (`wachtwoord` onder `[node]`).
 
 - **Wifi uit het configbestand**: vul `[wifi]` in op de SD-kaart; de node zet het

@@ -22,6 +22,7 @@ use crate::{bijwerken, configbestand, netwerk, piconnect, uitvoer, Gedeeld};
 const INDEX: &str = include_str!("../static/index.html");
 const CSS: &str = include_str!("../static/app.css");
 const JS: &str = include_str!("../static/app.js");
+const TAAL: &str = include_str!("../static/taal.js");
 const LOGO: &[u8] = include_bytes!("../static/logo.png");
 const ICOON: &[u8] = include_bytes!("../static/icon.png");
 const MAX_BODY: u64 = 64 * 1024;
@@ -74,9 +75,12 @@ fn fout(code: u16, melding: &str) -> Antwoord {
 
 fn behandel(mut verzoek: Request, g: &Gedeeld) {
     if !toegestaan(&verzoek, &g.config.node.wachtwoord) {
-        let antwoord = Response::from_string("Wachtwoord nodig").with_status_code(401).with_header(
-            kop("WWW-Authenticate", "Basic realm=\"Sterklicht node\", charset=\"UTF-8\""),
-        );
+        let antwoord = Response::from_string("Wachtwoord nodig / Password required")
+            .with_status_code(401)
+            .with_header(kop(
+                "WWW-Authenticate",
+                "Basic realm=\"Sterklicht node\", charset=\"UTF-8\"",
+            ));
         let _ = verzoek.respond(antwoord);
         return;
     }
@@ -97,6 +101,7 @@ fn behandel(mut verzoek: Request, g: &Gedeeld) {
         (Method::Get, "/") => bestand(INDEX.as_bytes(), "text/html; charset=utf-8"),
         (Method::Get, "/app.css") => bestand(CSS.as_bytes(), "text/css; charset=utf-8"),
         (Method::Get, "/app.js") => bestand(JS.as_bytes(), "text/javascript; charset=utf-8"),
+        (Method::Get, "/taal.js") => bestand(TAAL.as_bytes(), "text/javascript; charset=utf-8"),
         (Method::Get, "/logo.png") => bestand(LOGO, "image/png"),
         (Method::Get, "/icon.png") => bestand(ICOON, "image/png"),
         (Method::Get, "/api/status") => als_json(&status(g)),
@@ -537,5 +542,72 @@ mod tests {
     fn query() {
         assert_eq!(query_getal("/api/kanalen?uitgang=1", "uitgang"), Some(1));
         assert_eq!(query_getal("/api/kanalen", "uitgang"), None);
+    }
+
+    /// De Nederlandse teksten (sleutels) uit een lijst in taal.js.
+    fn sleutels(lijst: &str) -> Vec<String> {
+        let blok = TAAL.split_once(&format!("const {lijst} = {{")).unwrap().1;
+        let blok = blok.split_once("\n};").unwrap().0;
+        blok.lines()
+            .filter_map(|r| r.strip_prefix("  \"")?.split_once("\":"))
+            .map(|(k, _)| k.to_string())
+            .collect()
+    }
+
+    /// Alles wat `t("…")` gebruikt moet een Engelse vertaling hebben.
+    #[test]
+    fn teksten_in_app_js_zijn_vertaald() {
+        let en = sleutels("EN");
+        let mut n = 0;
+        for (i, _) in JS.match_indices("t(\"") {
+            if JS[..i].ends_with(|c: char| c.is_alphanumeric() || c == '.' || c == '_') {
+                continue;
+            }
+            let tekst = JS[i + 3..].split('"').next().unwrap();
+            assert!(en.iter().any(|k| k == tekst), "geen Engels in taal.js voor: {tekst}");
+            n += 1;
+        }
+        assert!(n > 80, "maar {n} teksten gevonden");
+    }
+
+    /// Ook de vaste teksten in index.html, behalve namen en losse tekens.
+    #[test]
+    fn teksten_in_index_html_zijn_vertaald() {
+        let en = sleutels("EN");
+        let zelfde = ["node", "%", "0–255", "‹ 16", "16 ›", "http://10.42.0.1", ".", "EN"];
+        let body = INDEX.split_once("<body>").unwrap().1;
+        let mut teksten: Vec<&str> = body
+            .split('>')
+            .filter_map(|d| d.split('<').next())
+            .map(str::trim)
+            .filter(|t| !t.is_empty() && *t != "connect.raspberrypi.com")
+            .collect();
+        teksten.extend(body.split("placeholder=\"").skip(1).filter_map(|d| d.split('"').next()));
+        for tekst in teksten {
+            assert!(
+                zelfde.contains(&tekst) || en.iter().any(|k| k == tekst),
+                "geen Engels in taal.js voor: {tekst}"
+            );
+        }
+    }
+
+    /// De foutmeldingen van de instellingen staan ook in de lijst van de node.
+    #[test]
+    fn meldingen_van_de_node_zijn_vertaald() {
+        let en = sleutels("EN_NODE");
+        for bron in [
+            include_str!("bijwerken.rs"),
+            include_str!("config.rs"),
+            include_str!("netwerk.rs"),
+            include_str!("piconnect.rs"),
+        ] {
+            let bron = bron.split("#[cfg(test)]").next().unwrap();
+            for begin in ["Err(\"", "Err(ConfigFout(\"", "ok_or(\""] {
+                for deel in bron.split(begin).skip(1) {
+                    let tekst = deel.split('"').next().unwrap();
+                    assert!(en.iter().any(|k| k == tekst), "geen Engels in taal.js voor: {tekst}");
+                }
+            }
+        }
     }
 }

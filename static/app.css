@@ -33,6 +33,7 @@ header .brand img.word { height: 26px; }
 header .nodename { font-weight: 600; padding-left: 10px; border-left: 1px solid var(--line); white-space: nowrap; }
 .tabs { display: flex; gap: 6px; margin: 0 auto 0 12px; flex-wrap: wrap; }
 .tabs button { min-width: 112px; font-weight: 600; }
+header .taal { min-width: 48px; padding: 0 10px; font-size: 14px; font-weight: 650; }
 .status { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; background: var(--muted); }
 .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); } .dot.warn { background: var(--warn); }
