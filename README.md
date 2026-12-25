@@ -1,5 +1,7 @@
 # Sterklicht node
 
+**Nederlands** · [English](README.en.md)
+
 _Art-Net en sACN naar DMX, op een Raspberry Pi._
 
 Een kleine Art-Net- en sACN-node voor [Sterklicht](https://github.com/Bonzo261/sterklicht).
@@ -102,7 +104,7 @@ voor alle opties met uitleg. Na een wijziging:
 sudo systemctl restart sterklicht-node
 ```
 
-In Sterklicht: **Beheer › Netwerk instellen…**, vink **Art-Net** of **sACN** aan en kies
+In Sterklicht: **Beheer › Netwerk › Uitgangen instellen…**, vink **Art-Net** of **sACN** aan en kies
 **Naar één node** met het IP-adres van de Pi. Over wifi gaan broadcast en multicast vaak slecht;
 naar één node sturen werkt betrouwbaarder.
 
@@ -131,8 +133,8 @@ Sluit twee uDMX-adapters aan en kijk met `sterklicht-node adapters` op welke
 USB-poort ze zitten. Maak dan twee blokken `[[uitgang]]` met elk een eigen
 `usb_poort` en `universe`. Zo wisselen de uitgangen niet om na een herstart.
 
-Met een M-DMX of NX-DMX heb je maar één kastje nodig: twee blokken met
-`adapter = "mdmx"`, de ene met `aansluiting = 1` en de andere met
+Met een M-DMX, NX-DMX of UMX2 heb je maar één kastje nodig: twee blokken met
+`adapter = "mdmx"` (of `"umx2"`), de ene met `aansluiting = 1` en de andere met
 `aansluiting = 2`.
 
 ## Bouwen
@@ -151,7 +153,7 @@ CARGO_TARGET_ARM_UNKNOWN_LINUX_MUSLEABIHF_LINKER=rust-lld \
 cargo deb --no-build --target arm-unknown-linux-musleabihf
 ```
 
-GitHub bouwt bij elke wijziging de `.deb`-pakketten voor `armhf` en `arm64`. Een
+GitHub bouwt bij elke wijziging op `main` de `.deb`-pakketten voor `armhf` en `arm64`. Een
 versie-tag (bijv. `v0.1.0`) zet ze als release online.
 
 ## Licentie

@@ -37,4 +37,5 @@ assets = [
   ["packaging/sterklicht-node.toml", "usr/share/sterklicht-node/voorbeeld.toml", "644"],
   ["packaging/60-sterklicht-node.rules", "usr/lib/udev/rules.d/", "644"],
   ["README.md", "usr/share/doc/sterklicht-node/README.md", "644"],
+  ["README.en.md", "usr/share/doc/sterklicht-node/README.en.md", "644"],
 ]
